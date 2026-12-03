@@ -46,20 +46,20 @@ pub struct Controller<Q: Message, R: Message> {
 }
 
 impl<Q: Message, R: Message> Controller<Q, R> {
-    /// Starts on `node` with `router` (stereo). Every received link is aligned to `align_ms` of whole delay, and recorded strips
-    /// are delayed the same. `auth` decides who may listen to the controller's outputs. Needs a tokio runtime handle.
+    /// Starts on `node` with `router` (stereo). With `align_ms`, every received link is aligned to that whole delay and recorded
+    /// strips are delayed the same; without, each link keeps its own buffer and recorded strips play at once. `auth` decides who may listen to the controller's outputs. Needs a tokio runtime handle.
     pub fn start(
         node: Arc<Node<Q, R>>,
         router: RouterControl,
         auth: Arc<dyn StreamAuth>,
         clock: ClockFn,
         rt: tokio::runtime::Handle,
-        align_ms: f64,
+        align_ms: Option<f64>,
     ) -> Result<Self, String> {
         let router = Arc::new(Mutex::new(router));
-        let mixer = Mixer::new(router.clone(), align_ms)?;
+        let mixer = Mixer::new(router.clone(), align_ms.unwrap_or(0.0))?;
         let peers = Arc::new(PeerTable::default());
-        let opts = RemoteOptions { align_ms: Some(align_ms), ..Default::default() };
+        let opts = RemoteOptions { align_ms, ..Default::default() };
         let remote = RemoteExecutor::start(node, router.clone(), peers.clone(), auth, clock, rt, opts).map_err(|e| e.to_string())?;
         let mut patchbay = Patchbay::new();
         patchbay.add_port(mixer.master_port()).map_err(|e| e.to_string())?;

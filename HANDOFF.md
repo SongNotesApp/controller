@@ -2,6 +2,21 @@
 
 Running notes, newest first.
 
+## 2026-12-03: S3 proof: two live sources aligned, mixed, recorded and exported
+
+- What changed:
+  - `Controller::start` takes `align_ms: Option<f64>` (`None` is no alignment).
+  - Example `click_source` is a test source on its own clock and path. It measures the drum machine's clock, finds a kick in `dm/out` and places it with the stream's `epoch_ns`, then clicks on those beats by its own clock. `--hold MS` lengthens its path.
+  - Example `mix` is the controller run headless. It connects `--live NAME=LINKFILE:PORT` sources, waits for the links to be live, records, exports the mix and stems, and with `--check A:B` measures the onset gaps between two stems. It exits 4 if the median is over 3 ms.
+- Proof, on one machine (3 processes): the drum machine (`route_link send`, now on weirdnet-audio-stream 0.3), `click_source` and `mix`, 16 s takes:
+  - Hold 25 ms, aligned to 80 ms: the dm stem minus the click stem has a median of −1.50 ms (10th to 90th percentile −1.77 to −0.75). Not aligned: −26.46 ms.
+  - Hold 50 ms, aligned to 100 ms: median +0.21 ms (−0.33 to +4.40). Not aligned: −50.58 ms.
+  - The links reported delays within about 3 ms of the target, and trims settled within ±110 ppm.
+- Found on the way: the drum machine plays before its stream starts, so a stream's first sample isn't a beat. A first try that assumed it was showed a steady 6.5 ms "error", which was really the beat phase.
+- Checks: fmt, clippy `-D warnings`, `cargo test --workspace`.
+- Not tested: two machines; a collab-role `StreamAuth` (the demos use an allow file or allow all).
+- Next: the GPUI patch bay window.
+
 ## 2026-12-03: S3 core: mixer, recording, export, session
 
 - What changed: `controller_core` now has these modules:

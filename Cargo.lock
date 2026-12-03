@@ -4077,9 +4077,9 @@ dependencies = [
 
 [[package]]
 name = "weirdnet-audio-stream"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2630216c6a2f0f8c1f7135e193c884eb5ed4d4bd04c85551b7b9d9a58c6f2c4b"
+checksum = "80368183545564a5a6e3d8fb2560fb29123f441290c86258bf4261d926442989"
 dependencies = [
  "futures",
  "serde",
