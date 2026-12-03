@@ -28,6 +28,9 @@ pub const MASTER: &str = "ctl/master";
 /// The master output: a graph port.
 pub const MASTER_OUT: &str = "ctl/master>out";
 const MASTER_TAP: &str = "ctl/master>rec";
+/// The master's limiter ceiling, dBFS: nothing leaves the master above full scale, so a loud sum is held down instead of
+/// clipping in the device and the export.
+pub const MASTER_CEILING_DB: f32 = 0.0;
 /// Seconds of audio a tap holds between pumps.
 const TAP_SECONDS: usize = 4;
 
@@ -216,6 +219,7 @@ impl Mixer {
                 return Err("the mixer is stereo".into());
             }
             r.add_bus(MASTER, MASTER_OUT).map_err(err)?;
+            r.set_limit(MASTER, Some(MASTER_CEILING_DB)).map_err(err)?;
             let tap = r.add_tap(MASTER_TAP, config.sample_rate as usize * TAP_SECONDS).map_err(err)?;
             r.connect(Route::new(MASTER_OUT, DEVICE)).map_err(err)?;
             r.connect(Route::new(MASTER_OUT, MASTER_TAP)).map_err(err)?;

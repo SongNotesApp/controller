@@ -2,6 +2,11 @@
 
 Running notes, newest first.
 
+## 2026-12-03: a limiter on the master
+
+- What changed: the master bus has the router's peak limiter with a 0 dBFS ceiling (`MASTER_CEILING_DB`), so a loud sum is held at full scale instead of clipping in the device, the take and the export. It reacts at once and recovers in about 50 ms (weirdnet-audio-engine's limiter). A signal that stays under full scale is untouched.
+- Checks: `tests/mixer.rs::the_master_never_goes_above_full_scale` (two full-scale tones in phase: stems at full scale, master at most 1.0 and above 0.9); fmt, clippy, tests; `desktop/` clippy.
+
 ## 2026-12-03: two stage apps on the session transport (S4)
 
 - What changed: weirdnet-songnotes 0.10 (root and `desktop/` locks). `click_source --transport TRANSPORTLINK` follows a weirdnet-songnotes transport host. It syncs every 250 ms on the same clock its stream is stamped with, and the render callback reads the plan with `try_lock` (copied only when its revision changes), clicking on each beat of the plan, through tempo changes. `--follow DMLINK` (S3) is unchanged.

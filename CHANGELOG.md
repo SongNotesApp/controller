@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+- A limiter on the master at 0 dBFS: loud mixes no longer clip.
+
 - Session transport (S4): `click_source --transport` follows a weirdnet-songnotes transport host, so the controller's check lines up two stage apps that start and change tempo together (within about 1 ms aligned).
 
 - The patch bay window (`desktop/`, binary `controller`): sources, inputs and connections with link states, strips with meters, faders, mute and solo, record and export.

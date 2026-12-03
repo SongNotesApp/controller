@@ -76,3 +76,31 @@ fn stems_and_master_line_up_and_the_strip_controls_work() {
     assert_eq!(m.strips().len(), 1);
     assert!(m.add_recorded("bad/name", &impulse_at(0, 10), 0).is_err());
 }
+
+#[test]
+fn the_master_never_goes_above_full_scale() {
+    let (control, mut audio) = router(SinkConfig::new(48_000, 2));
+    let r = Arc::new(Mutex::new(control));
+    let mut m = Mixer::new(r.clone(), 0.0).unwrap();
+    // two full-scale tones in phase: their sum is 2.0, which would clip
+    let tone = |len: usize| {
+        let s: Vec<f32> = (0..len)
+            .flat_map(|i| {
+                let v = (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin();
+                [v, v]
+            })
+            .collect();
+        Waveform::new(48_000, 2, s).unwrap()
+    };
+    m.add_recorded("a", &tone(48_000), 0).unwrap();
+    m.add_recorded("b", &tone(48_000), 0).unwrap();
+    m.record();
+    m.play_from(0);
+    render(&mut audio, &mut m, 120);
+    let take = m.stop_recording().unwrap();
+    let peak = take.master.iter().fold(0.0f32, |p, s| p.max(s.abs()));
+    let stem = take.stems["a"].iter().fold(0.0f32, |p, s| p.max(s.abs()));
+    assert!(stem > 0.99, "the stems are full scale: {stem}");
+    assert!(peak <= 1.0 + 1e-6, "the master is limited: {peak}");
+    assert!(peak > 0.9, "and still loud: {peak}");
+}
