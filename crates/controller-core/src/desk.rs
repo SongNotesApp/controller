@@ -97,9 +97,9 @@ pub struct DeskView {
     pub inputs: Vec<PortRow>,
     /// The connections.
     pub connections: Vec<ConnectionRow>,
-    /// The strips.
+    /// The strips; each level is its peak held and falling (see [`METER_FALL_DB_PER_S`]).
     pub strips: Vec<StripInfo>,
-    /// The master's peak (linear).
+    /// The master's peak (linear), held the same way.
     pub master_level: f32,
     /// Seconds recorded so far while recording.
     pub recording: Option<f64>,
@@ -148,7 +148,14 @@ pub struct Desk<Q: Message, R: Message> {
     out: PathBuf,
     exec: Option<Box<dyn Exec>>,
     message: Option<String>,
+    // meters: the peak, held and falling at METER_FALL_DB_PER_S
+    held: std::collections::BTreeMap<String, f32>,
+    master_held: f32,
+    ticked: Option<Instant>,
 }
+
+/// How fast a meter falls after a peak, decibels a second.
+pub const METER_FALL_DB_PER_S: f32 = 20.0;
 
 fn label(id: &PortId) -> String {
     if id.as_str() == MASTER_OUT { "master".to_string() } else { id.as_str().to_string() }
@@ -157,7 +164,20 @@ fn label(id: &PortId) -> String {
 impl<Q: Message, R: Message> Desk<Q, R> {
     /// A desk on `ctl` that exports into `out` (each take in its own folder), through `exec` for the compressed formats.
     pub fn new(ctl: Controller<Q, R>, out: PathBuf, exec: Option<Box<dyn Exec>>) -> Self {
-        Desk { ctl, picked: None, take: None, takes: 0, since: None, format: ExportFormat::Wav, out, exec, message: None }
+        Desk {
+            ctl,
+            picked: None,
+            take: None,
+            takes: 0,
+            since: None,
+            format: ExportFormat::Wav,
+            out,
+            exec,
+            message: None,
+            held: Default::default(),
+            master_held: 0.0,
+            ticked: None,
+        }
     }
 
     /// Sets the message line.
@@ -165,9 +185,19 @@ impl<Q: Message, R: Message> Desk<Q, R> {
         self.message = Some(m.into());
     }
 
-    /// Moves recorded audio along; call it often (every few tens of milliseconds).
+    /// Moves recorded audio along and the meters; call it often (every few tens of milliseconds).
     pub fn tick(&mut self) {
-        self.ctl.mixer.pump();
+        let (peaks, master) = self.ctl.mixer.meters();
+        let now = Instant::now();
+        let dt = self.ticked.map_or(0.0, |t| now.duration_since(t).as_secs_f32());
+        self.ticked = Some(now);
+        let fall = 10f32.powf(-METER_FALL_DB_PER_S * dt / 20.0);
+        self.held.retain(|id, _| peaks.contains_key(id));
+        for (id, p) in peaks {
+            let h = self.held.entry(id).or_insert(0.0);
+            *h = p.max(*h * fall);
+        }
+        self.master_held = master.max(self.master_held * fall);
     }
 
     /// What to draw.
@@ -196,8 +226,14 @@ impl<Q: Message, R: Message> Desk<Q, R> {
             sources,
             inputs,
             connections,
-            strips: self.ctl.mixer.strips(),
-            master_level: self.ctl.mixer.master_level(),
+            strips: self
+                .ctl
+                .mixer
+                .strips()
+                .into_iter()
+                .map(|s| StripInfo { level: self.held.get(&s.id).map_or(s.level, |h| h.max(s.level)), ..s })
+                .collect(),
+            master_level: self.ctl.mixer.master_level().max(self.master_held),
             recording: self.since.map(|s| s.elapsed().as_secs_f64()),
             has_take: self.take.is_some(),
             format: self.format,

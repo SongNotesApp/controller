@@ -137,11 +137,13 @@ struct Log {
     recent: Vec<f32>,
     /// While recording: everything from the take's start.
     keep: Option<Vec<f32>>,
+    /// The peak of what was read since [`Mixer::meters`] last asked.
+    peak: f32,
 }
 
 impl Log {
     fn new(tap: RouterTap) -> Log {
-        Log { tap, total: 0, recent: Vec::new(), keep: None }
+        Log { tap, total: 0, recent: Vec::new(), keep: None, peak: 0.0 }
     }
 
     fn drain(&mut self, scratch: &mut [f32], history: usize) {
@@ -151,6 +153,7 @@ impl Log {
                 break;
             }
             self.total += n as u64;
+            self.peak = scratch[..n].iter().fold(self.peak, |m, s| m.max(s.abs()));
             if let Some(k) = self.keep.as_mut() {
                 k.extend_from_slice(&scratch[..n]);
             }
@@ -355,6 +358,14 @@ impl Mixer {
     pub fn strips(&self) -> Vec<StripInfo> {
         let r = lock(&self.router);
         self.strips.values().map(|s| StripInfo { level: r.level(&out_of(&s.info.id)).unwrap_or(0.0), ..s.info.clone() }).collect()
+    }
+
+    /// Every strip's peak (before its fader) and the master's, over everything the taps delivered since the last call: a meter
+    /// that reads it misses no short peak, however seldom it reads. Pumps first.
+    pub fn meters(&mut self) -> (BTreeMap<String, f32>, f32) {
+        self.pump();
+        let strips = self.strips.iter_mut().map(|(id, s)| (id.clone(), std::mem::take(&mut s.log.peak))).collect();
+        (strips, std::mem::take(&mut self.master.peak))
     }
 
     /// The master's peak (linear).

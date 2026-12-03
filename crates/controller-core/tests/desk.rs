@@ -88,6 +88,40 @@ fn the_desk_connects_mixes_records_and_exports() {
     desk.act(Action::Mute("keys".into()));
     assert!(!desk.view().strips.iter().find(|s| s.id == "keys").unwrap().muted);
 
+    // levels: a recorded strip playing a steady 0.5 shows on its strip and the master
+    let steady = weirdnet_media::waveform::Waveform::new(48_000, 2, vec![0.5; 48_000 * 2]).unwrap();
+    desk.ctl.mixer.add_recorded("bed", &steady, 0).unwrap();
+    desk.act(Action::Solo("dm".into()));
+    desk.ctl.mixer.play_from(0);
+    render(&mut audio, &mut desk, 20);
+    let v = desk.view();
+    let bed = v.strips.iter().find(|s| s.id == "bed").unwrap().level;
+    assert!((bed - 0.5).abs() < 0.01, "bed level {bed}");
+    assert!(v.master_level > 0.1, "master level {}", v.master_level);
+    // stopped, the meters fall at 20 dB a second: after about 100 ms, 0.5 is near 0.4
+    desk.ctl.mixer.stop();
+    render(&mut audio, &mut desk, 3);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    desk.tick();
+    let bed = desk.view().strips.iter().find(|s| s.id == "bed").unwrap().level;
+    assert!(bed < 0.45 && bed > 0.2, "a falling meter: {bed}");
+
+    // a 2 ms click between two reads still shows: the meters read everything the taps delivered
+    desk.ctl.mixer.remove("bed").unwrap();
+    let mut click = vec![0.0f32; 48_000 * 2];
+    click[20_000 * 2..(20_000 + 96) * 2].fill(0.8);
+    desk.ctl.mixer.add_recorded("tick", &weirdnet_media::waveform::Waveform::new(48_000, 2, click).unwrap(), 0).unwrap();
+    desk.tick();
+    desk.ctl.mixer.play_from(0);
+    let mut buf = vec![0.0f32; 256 * 2];
+    for _ in 0..120 {
+        audio.render(&mut buf); // no tick in between: the click lands between two reads
+    }
+    desk.tick();
+    let tick = desk.view().strips.iter().find(|s| s.id == "tick").unwrap().level;
+    assert!(tick > 0.75, "the click's peak: {tick}");
+    desk.ctl.mixer.stop();
+
     // record, export twice into new folders, format cycle
     desk.act(Action::Export);
     assert_eq!(desk.view().message.as_deref(), Some("Nothing recorded yet"));
@@ -102,7 +136,7 @@ fn the_desk_connects_mixes_records_and_exports() {
     desk.act(Action::Export);
     desk.act(Action::Export);
     for dir in ["take-1", "take-2"] {
-        for f in ["mix.wav", "stems/dm.wav", "stems/keys.wav"] {
+        for f in ["mix.wav", "stems/dm.wav", "stems/keys.wav", "stems/tick.wav"] {
             assert!(out.join(dir).join(f).is_file(), "{dir}/{f}: {:?}", desk.view().message);
         }
     }

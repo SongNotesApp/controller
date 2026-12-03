@@ -2,6 +2,15 @@
 
 Running notes, newest first.
 
+## 2026-12-03: meters that miss no peak
+
+- What changed:
+  - `Mixer::meters()` gives each strip's peak (before its fader) and the master's over everything the taps delivered since the last call. The router's level is only the last block's peak, so a 2 ms click between two window frames never showed.
+  - The desk holds each peak and lets it fall at 20 dB a second (`METER_FALL_DB_PER_S`).
+- Checks: fmt, clippy `-D warnings`, `cargo test --workspace`. tests/desk.rs:
+  - A steady 0.5 shows as 0.5 and then falls to about 0.4 after 100 ms.
+  - A 2 ms click rendered between two reads still shows.
+
 ## 2026-12-03: the desk (the window's state, without a window)
 
 - What changed: `controller_core::desk`. `Desk` wraps the `Controller` and produces a `DeskView`, which has:
