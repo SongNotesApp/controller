@@ -1,0 +1,296 @@
+//! The desk: what the controller window shows and what its clicks do, with no window. The GPUI shell draws a [`DeskView`]
+//! and sends [`Action`]s; every rule is here and tested here.
+//!
+//! The patch bay is two columns: sources (outputs) and inputs. Pick one, then one of the other kind, and they are connected;
+//! picking the same one again lets go. Each connection lists its link's state and delay. Strips have a fader (nudged in
+//! decibels), mute and solo; the master has a level. Record takes the master and every stem; Export writes the last take.
+use crate::export::ExportFormat;
+use crate::mixer::{MASTER_OUT, StripInfo, Take};
+use crate::session::Controller;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use weirdnet_audio_route::{ConnectionId, Direction, PortId};
+use weirdnet_audio_stream::remote::{LinkReport, LinkState};
+use weirdnet_media::ffmpeg::Exec;
+use weirdnet_net::Message;
+
+/// The faders' range, decibels.
+pub const FADER_MIN_DB: f32 = -60.0;
+/// The faders' top, decibels.
+pub const FADER_MAX_DB: f32 = 6.0;
+
+/// A remote link as the window shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkRow {
+    /// Waiting, live or denied.
+    pub state: LinkState,
+    /// The whole delay through it, milliseconds.
+    pub delay_ms: Option<f64>,
+    /// The network part, milliseconds.
+    pub transit_ms: Option<f64>,
+    /// Whether it holds the session's alignment (`None` when alignment is off).
+    pub aligned: Option<bool>,
+}
+
+impl LinkRow {
+    fn of(r: &LinkReport, rate: u32) -> LinkRow {
+        LinkRow {
+            state: r.state.clone(),
+            delay_ms: r.delay_frames.map(|d| f64::from(d) * 1000.0 / f64::from(rate)),
+            transit_ms: r.transit_ms,
+            aligned: r.aligned,
+        }
+    }
+
+    /// One line for the window: "live · 80.1 ms (net 3.2) · aligned", or "denied (why)".
+    pub fn text(&self) -> String {
+        let mut s = match &self.state {
+            LinkState::Waiting(_) => "waiting".to_string(),
+            LinkState::Live => "live".to_string(),
+            LinkState::Denied(why) => format!("denied ({why})"),
+        };
+        if let Some(d) = self.delay_ms {
+            s.push_str(&format!(" · {d:.1} ms"));
+            if let Some(t) = self.transit_ms {
+                s.push_str(&format!(" (net {t:.1})"));
+            }
+        }
+        match self.aligned {
+            Some(true) => s.push_str(" · aligned"),
+            Some(false) => s.push_str(" · not aligned"),
+            None => {}
+        }
+        s
+    }
+}
+
+/// A port in one of the patch bay's columns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortRow {
+    /// Its id.
+    pub id: PortId,
+    /// What to call it.
+    pub label: String,
+    /// Picked, waiting for the other end.
+    pub picked: bool,
+    /// How many connections it has.
+    pub connections: usize,
+}
+
+/// A connection.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectionRow {
+    /// Its id.
+    pub id: ConnectionId,
+    /// "dm/out → ctl/dm".
+    pub label: String,
+    /// Its link, when it crosses to another node.
+    pub link: Option<LinkRow>,
+}
+
+/// Everything the window draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeskView {
+    /// Outputs: other nodes' ports and the master.
+    pub sources: Vec<PortRow>,
+    /// Inputs: the strips' inputs and other nodes' inputs.
+    pub inputs: Vec<PortRow>,
+    /// The connections.
+    pub connections: Vec<ConnectionRow>,
+    /// The strips.
+    pub strips: Vec<StripInfo>,
+    /// The master's peak (linear).
+    pub master_level: f32,
+    /// Seconds recorded so far while recording.
+    pub recording: Option<f64>,
+    /// Whether there is a take to export.
+    pub has_take: bool,
+    /// The export format.
+    pub format: ExportFormat,
+    /// The last message (an error or what happened).
+    pub message: Option<String>,
+}
+
+/// What a click asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Picks a port (see the module docs).
+    Pick(PortId),
+    /// Removes a connection.
+    Disconnect(ConnectionId),
+    /// Moves a strip's fader by decibels.
+    Nudge(String, f32),
+    /// Sets a strip's fader, decibels.
+    SetGain(String, f32),
+    /// Mutes or unmutes a strip.
+    Mute(String),
+    /// Solos or unsolos a strip.
+    Solo(String),
+    /// Starts recording, or stops and keeps the take.
+    Record,
+    /// Writes the last take.
+    Export,
+    /// The next export format.
+    NextFormat,
+    /// Undoes the last patch bay edit.
+    Undo,
+}
+
+/// The controller's window state.
+pub struct Desk<Q: Message, R: Message> {
+    /// The controller.
+    pub ctl: Controller<Q, R>,
+    picked: Option<PortId>,
+    take: Option<Take>,
+    takes: u32,
+    since: Option<Instant>,
+    format: ExportFormat,
+    out: PathBuf,
+    exec: Option<Box<dyn Exec>>,
+    message: Option<String>,
+}
+
+fn label(id: &PortId) -> String {
+    if id.as_str() == MASTER_OUT { "master".to_string() } else { id.as_str().to_string() }
+}
+
+impl<Q: Message, R: Message> Desk<Q, R> {
+    /// A desk on `ctl` that exports into `out` (each take in its own folder), through `exec` for the compressed formats.
+    pub fn new(ctl: Controller<Q, R>, out: PathBuf, exec: Option<Box<dyn Exec>>) -> Self {
+        Desk { ctl, picked: None, take: None, takes: 0, since: None, format: ExportFormat::Wav, out, exec, message: None }
+    }
+
+    /// Sets the message line.
+    pub fn say(&mut self, m: impl Into<String>) {
+        self.message = Some(m.into());
+    }
+
+    /// Moves recorded audio along; call it often (every few tens of milliseconds).
+    pub fn tick(&mut self) {
+        self.ctl.mixer.pump();
+    }
+
+    /// What to draw.
+    pub fn view(&self) -> DeskView {
+        let g = self.ctl.patchbay.graph();
+        let links = self.ctl.links();
+        let rate = self.ctl.mixer.config().sample_rate;
+        let count = |id: &PortId| g.connections().filter(|c| &c.from == id || &c.to == id).count();
+        let row = |id: &PortId| PortRow { id: id.clone(), label: label(id), picked: self.picked.as_ref() == Some(id), connections: count(id) };
+        // sorted by id, the master last
+        let column = |d: Direction| {
+            let mut v: Vec<PortRow> = g.ports().filter(|p| p.dir == d).map(|p| row(&p.id)).collect();
+            v.sort_by_key(|r| (r.id.as_str() == MASTER_OUT, r.id.as_str().to_string()));
+            v
+        };
+        let (sources, inputs) = (column(Direction::Out), column(Direction::In));
+        let connections = g
+            .connections()
+            .map(|c| ConnectionRow {
+                id: c.id.clone(),
+                label: format!("{} → {}", label(&c.from), label(&c.to)),
+                link: links.iter().find(|l| l.connection == c.id).map(|l| LinkRow::of(l, rate)),
+            })
+            .collect();
+        DeskView {
+            sources,
+            inputs,
+            connections,
+            strips: self.ctl.mixer.strips(),
+            master_level: self.ctl.mixer.master_level(),
+            recording: self.since.map(|s| s.elapsed().as_secs_f64()),
+            has_take: self.take.is_some(),
+            format: self.format,
+            message: self.message.clone(),
+        }
+    }
+
+    /// Does what a click asks. Errors go to the message line.
+    pub fn act(&mut self, a: Action) {
+        if let Err(e) = self.try_act(a) {
+            self.message = Some(e);
+        }
+    }
+
+    fn try_act(&mut self, a: Action) -> Result<(), String> {
+        match a {
+            Action::Pick(id) => self.pick(id)?,
+            Action::Disconnect(id) => {
+                self.ctl.disconnect(&id)?;
+                self.message = Some("Disconnected".into());
+            }
+            Action::Nudge(id, db) => {
+                let now = self.ctl.mixer.strips().into_iter().find(|s| s.id == id).ok_or("no such strip")?.gain_db;
+                self.ctl.mixer.set_gain(&id, (now + db).clamp(FADER_MIN_DB, FADER_MAX_DB))?;
+            }
+            Action::SetGain(id, db) => self.ctl.mixer.set_gain(&id, db.clamp(FADER_MIN_DB, FADER_MAX_DB))?,
+            Action::Mute(id) => {
+                let s = self.ctl.mixer.strips().into_iter().find(|s| s.id == id).ok_or("no such strip")?;
+                self.ctl.mixer.set_muted(&id, !s.muted)?;
+            }
+            Action::Solo(id) => {
+                let s = self.ctl.mixer.strips().into_iter().find(|s| s.id == id).ok_or("no such strip")?;
+                self.ctl.mixer.set_solo(&id, !s.solo)?;
+            }
+            Action::Record => {
+                if self.ctl.mixer.recording() {
+                    self.since = None;
+                    let take = self.ctl.mixer.stop_recording().ok_or("not recording")?;
+                    self.message = Some(format!("Recorded {:.1} s; Export writes it", take.seconds()));
+                    self.take = Some(take);
+                } else {
+                    self.ctl.mixer.record();
+                    self.since = Some(Instant::now());
+                    self.message = Some("Recording".into());
+                }
+            }
+            Action::Export => {
+                let take = self.take.as_ref().ok_or("Nothing recorded yet")?;
+                self.takes += 1;
+                let dir = next_dir(&self.out, self.takes);
+                let files = take.export(&dir, self.format, self.exec.as_deref())?;
+                self.message = Some(format!("Wrote {} files to {}", files.len(), dir.display()));
+            }
+            Action::NextFormat => {
+                self.format = match self.format {
+                    ExportFormat::Wav => ExportFormat::Flac,
+                    ExportFormat::Flac => ExportFormat::Mp3,
+                    ExportFormat::Mp3 => ExportFormat::Opus,
+                    ExportFormat::Opus => ExportFormat::Wav,
+                };
+            }
+            Action::Undo => {
+                self.picked = None;
+                let done = self.ctl.undo()?;
+                self.message = Some(if done { "Undone".into() } else { "Nothing to undo".into() });
+            }
+        }
+        Ok(())
+    }
+
+    fn pick(&mut self, id: PortId) -> Result<(), String> {
+        let g = self.ctl.patchbay.graph();
+        let dir = g.port(&id).ok_or("no such port")?.dir;
+        let Some(prev) = self.picked.take() else {
+            self.picked = Some(id);
+            return Ok(());
+        };
+        if prev == id {
+            return Ok(());
+        }
+        let prev_dir = g.port(&prev).ok_or("no such port")?.dir;
+        if prev_dir == dir {
+            self.picked = Some(id);
+            return Ok(());
+        }
+        let (from, to) = if dir == Direction::In { (prev, id) } else { (id, prev) };
+        self.ctl.connect(&from, &to)?;
+        self.message = Some(format!("Connected {} → {}", label(&from), label(&to)));
+        Ok(())
+    }
+}
+
+/// `out/take-N`, the first N from `start` whose folder does not exist yet.
+fn next_dir(out: &Path, start: u32) -> PathBuf {
+    (start..).map(|n| out.join(format!("take-{n}"))).find(|d| !d.exists()).expect("a free folder")
+}

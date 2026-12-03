@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod collab;
+pub mod desk;
 pub mod export;
 pub mod mixer;
 pub mod patchbay;

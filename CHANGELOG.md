@@ -4,5 +4,6 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+- The desk: `desk::Desk` is the controller window's state and rules (pick two ports to connect them, link states, strips, record, export), tested without a window.
 - Mixer, recording and export (S3): `mixer` has strips with fader, mute, solo and levels into a master, and records the master and every stem frame-aligned. `export` writes WAV, FLAC, MP3 or Opus. `session::Controller` applies the patch bay to the local router and to remote links, aligned to an optional `align_ms`. The examples `click_source` and `mix` check two live sources lined up within about 2 ms.
 - Collab gates (C5): `collab` gates each patch bay edit by the project's rights through weirdnet-songnotes `Stage`. Adding a port needs `route.publish`, connecting needs `route.connect` (consent shows as `Locked` with the owner), and disconnecting or changing a connection needs `route.manage`. A locked edit changes nothing and carries the reasons and an Open in Collab link.

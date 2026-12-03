@@ -2,6 +2,21 @@
 
 Running notes, newest first.
 
+## 2026-12-03: the desk (the window's state, without a window)
+
+- What changed: `controller_core::desk`. `Desk` wraps the `Controller` and produces a `DeskView`, which has:
+  - sources and inputs, sorted with the master last
+  - connections, each with its link's state, delay, network part and alignment
+  - strips, the master level, the recording time, the export format and a message
+  It takes `Action`s:
+  - Pick: an output then an input, in either order, connects them. Picking the same port again lets go.
+  - Disconnect, Nudge, SetGain (clamped to −60 to +6 dB), Mute, Solo
+  - Record: toggles; stopping keeps the take.
+  - Export: writes to `out/take-N`.
+  - NextFormat, Undo
+- Why: the GPUI window (next) only draws this and forwards clicks, so the rules are tested here.
+- Checks: fmt, clippy `-D warnings`, `cargo test --workspace`. tests/desk.rs drives it as the window would: picks, a refused duplicate, undo, faders, mute, solo, record and two exports.
+
 ## 2026-12-03: S3 proof: two live sources aligned, mixed, recorded and exported
 
 - What changed:
