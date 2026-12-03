@@ -1,0 +1,349 @@
+//! The GPUI view: a chromeless window with a title bar, a toolbar (record, export, format, undo), the patch bay (sources,
+//! inputs, connections) and the mixer strips. It draws a [`DeskView`] and sends [`Action`]s; the rules are in
+//! `controller_core::desk`.
+
+use crate::audio::Audio;
+use controller_core::StripKind;
+use controller_core::desk::{Action, Desk, DeskView, PortRow};
+use gpui::{
+    App, Context, CursorStyle, Div, FocusHandle, Focusable, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Render, SharedString, Stateful, Styled, Window, div, prelude::*, px, rgb,
+};
+use std::time::{Duration, Instant};
+
+const BAR: f32 = 32.0;
+const BG: u32 = 0x16181d;
+const BAR_BG: u32 = 0x20232a;
+const PANEL: u32 = 0x1c1f26;
+const BUTTON: u32 = 0x2b303b;
+const TEXT: u32 = 0xd8dbe2;
+const DIM: u32 = 0x8a909c;
+const PICKED: u32 = 0xe0a030;
+const ON: u32 = 0x3d7be0;
+const MUTE: u32 = 0xc06030;
+const REC: u32 = 0xd03838;
+const METER: u32 = 0x40b060;
+const LIVE: u32 = 0x40b060;
+const WAIT: u32 = 0xc0a040;
+
+/// Whether the session runs under a tiling window manager (only close is drawn then; the manager owns size and place).
+pub fn tiling_detected(get: impl Fn(&str) -> Option<String>) -> bool {
+    const TILING: [&str; 11] = ["hyprland", "sway", "i3", "bspwm", "niri", "river", "awesome", "dwm", "qtile", "xmonad", "herbstluftwm"];
+    let desktop = get("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+    TILING.iter().any(|t| desktop.split(':').any(|d| d == *t))
+        || ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK", "NIRI_SOCKET"].iter().any(|v| get(v).is_some())
+}
+
+/// A peak as a meter fill, 0 to 1 over −60 to 0 dBFS.
+fn meter(level: f32) -> f32 {
+    if level <= 0.0 { 0.0 } else { ((20.0 * level.log10() + 60.0) / 60.0).clamp(0.0, 1.0) }
+}
+
+pub struct ControllerView {
+    desk: Desk<String, String>,
+    _audio: Audio,
+    status: String,
+    tiling: bool,
+    log: bool,
+    exit_after: Option<u64>,
+    focus: FocusHandle,
+    bar_pressed: bool,
+    said: Option<String>,
+}
+
+impl Focusable for ControllerView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ControllerView {
+    pub fn new(
+        desk: Desk<String, String>,
+        audio: Audio,
+        status: String,
+        tiling: bool,
+        log: bool,
+        exit_after: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        ControllerView { desk, _audio: audio, status, tiling, log, exit_after, focus: cx.focus_handle(), bar_pressed: false, said: None }
+    }
+
+    /// Ticks the desk and redraws about thirty times a second.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        let began = Instant::now();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(33)).await;
+                let quit = this
+                    .update(cx, |this, cx| {
+                        this.desk.tick();
+                        cx.notify();
+                        this.exit_after.is_some_and(|ms| began.elapsed() >= Duration::from_millis(ms))
+                    })
+                    .unwrap_or(true);
+                if quit {
+                    cx.update(|cx| cx.quit());
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn act(&mut self, a: Action) {
+        self.desk.act(a);
+    }
+
+    // ---- small parts -------------------------------------------------------------------------------------------------------
+
+    fn button(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: impl Into<SharedString>,
+        color: Option<u32>,
+        cx: &mut Context<Self>,
+        act: impl Fn(&mut Self) + 'static,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .px_2()
+            .py(px(3.0))
+            .rounded_md()
+            .text_sm()
+            .bg(rgb(color.unwrap_or(BUTTON)))
+            .text_color(rgb(TEXT))
+            .hover(|s| s.opacity(0.85))
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    act(this);
+                    cx.notify();
+                }),
+            )
+            .child(label.into())
+    }
+
+    fn control(&self, label: &'static str, cx: &mut Context<Self>, act: fn(&mut Window, &mut App)) -> impl IntoElement {
+        div()
+            .id(label)
+            .w(px(40.0))
+            .h(px(BAR))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(rgb(TEXT))
+            .hover(|s| s.bg(rgb(0x3a3f4b)))
+            .cursor(CursorStyle::PointingHand)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    act(window, cx);
+                }),
+            )
+            .child(label)
+    }
+
+    fn panel(title: &str) -> Div {
+        div().flex().flex_col().gap_1().p_2().rounded_md().bg(rgb(PANEL)).child(div().text_sm().text_color(rgb(DIM)).child(title.to_string()))
+    }
+
+    // ---- the sections ------------------------------------------------------------------------------------------------------
+
+    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut bar = div()
+            .id("bar")
+            .w_full()
+            .h(px(BAR))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .bg(rgb(BAR_BG))
+            // the move starts on the first drag motion (see the root), not on the press, so a double click still arrives on X11
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, ev: &MouseDownEvent, window, _| {
+                    if ev.click_count == 2 {
+                        this.bar_pressed = false;
+                        window.zoom_window();
+                    } else {
+                        this.bar_pressed = true;
+                    }
+                }),
+            )
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.bar_pressed = false))
+            .child(div().flex_1().pl(px(12.0)).text_color(rgb(DIM)).child("SongNotes controller"));
+        if !self.tiling {
+            bar = bar.child(self.control("–", cx, |w, _| w.minimize_window()));
+            bar = bar.child(self.control("□", cx, |w, _| w.zoom_window()));
+        }
+        bar.child(self.control("×", cx, |_, cx| cx.quit()))
+    }
+
+    fn toolbar(&self, v: &DeskView, cx: &mut Context<Self>) -> impl IntoElement {
+        let rec = match v.recording {
+            Some(s) => format!("● Stop  {s:.1} s"),
+            None => "● Record".to_string(),
+        };
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .child(self.button("rec", rec, v.recording.map(|_| REC), cx, |this| this.act(Action::Record)))
+            .child(self.button("export", "Export", if v.has_take { Some(ON) } else { None }, cx, |this| this.act(Action::Export)))
+            .child(self.button("format", v.format.label(), None, cx, |this| this.act(Action::NextFormat)))
+            .child(self.button("undo", "Undo", None, cx, |this| this.act(Action::Undo)))
+            .child(div().flex_1().text_sm().text_color(rgb(DIM)).child(v.message.clone().unwrap_or_default()))
+    }
+
+    fn port(&self, p: &PortRow, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = p.id.clone();
+        let label = if p.connections > 0 { format!("{}  ·{}", p.label, p.connections) } else { p.label.clone() };
+        self.button(SharedString::from(format!("port-{}", p.id.as_str())), label, p.picked.then_some(PICKED), cx, move |this| {
+            this.act(Action::Pick(id.clone()))
+        })
+    }
+
+    fn patchbay(&self, v: &DeskView, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut sources = Self::panel("Sources");
+        for p in &v.sources {
+            sources = sources.child(self.port(p, cx));
+        }
+        let mut inputs = Self::panel("Inputs");
+        for p in &v.inputs {
+            inputs = inputs.child(self.port(p, cx));
+        }
+        let mut conns = Self::panel("Connections");
+        if v.connections.is_empty() {
+            conns = conns.child(div().text_sm().text_color(rgb(DIM)).child("Pick a source and an input to connect them"));
+        }
+        for c in &v.connections {
+            let id = c.id.clone();
+            let (text, color) = match &c.link {
+                Some(l) => (l.text(), if matches!(l.state, weirdnet_audio_stream::remote::LinkState::Live) { LIVE } else { WAIT }),
+                None => ("local".to_string(), DIM),
+            };
+            conns =
+                conns.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_sm().text_color(rgb(TEXT)).child(c.label.clone()))
+                        .child(div().flex_1().text_xs().text_color(rgb(color)).child(text))
+                        .child(self.button(SharedString::from(format!("x-{}", c.id.0)), "×", None, cx, move |this| {
+                            this.act(Action::Disconnect(id.clone()))
+                        })),
+                );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w(px(460.0))
+            .flex_none()
+            .child(div().flex().flex_row().gap_2().child(sources.flex_1()).child(inputs.flex_1()))
+            .child(conns)
+    }
+
+    fn meter_bar(level: f32) -> impl IntoElement {
+        const H: f32 = 160.0;
+        div()
+            .relative()
+            .w(px(10.0))
+            .h(px(H))
+            .flex_none()
+            .rounded_sm()
+            .bg(rgb(BUTTON))
+            .child(div().absolute().bottom_0().left_0().w(px(10.0)).h(px(H * meter(level))).rounded_sm().bg(rgb(METER)))
+    }
+
+    fn strips(&self, v: &DeskView, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut row = div().flex().flex_row().gap_2().items_start();
+        for s in &v.strips {
+            let kind = match s.kind {
+                StripKind::Live => "live",
+                StripKind::Recorded { .. } => "recorded",
+            };
+            let (a, b, c, d, e) = (s.id.clone(), s.id.clone(), s.id.clone(), s.id.clone(), s.id.clone());
+            row = row.child(
+                Self::panel(&s.id)
+                    .w(px(96.0))
+                    .items_center()
+                    .child(div().text_xs().text_color(rgb(DIM)).child(kind))
+                    .child(Self::meter_bar(s.level))
+                    .child(div().text_sm().text_color(rgb(TEXT)).child(format!("{:+.1} dB", s.gain_db)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_1()
+                            .child(self.button(SharedString::from(format!("dn-{}", s.id)), "−", None, cx, move |this| {
+                                this.act(Action::Nudge(a.clone(), -1.0))
+                            }))
+                            .child(self.button(SharedString::from(format!("up-{}", s.id)), "+", None, cx, move |this| {
+                                this.act(Action::Nudge(b.clone(), 1.0))
+                            })),
+                    )
+                    .child(self.button(SharedString::from(format!("zero-{}", s.id)), "0 dB", None, cx, move |this| {
+                        this.act(Action::SetGain(e.clone(), 0.0))
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_1()
+                            .child(self.button(SharedString::from(format!("m-{}", s.id)), "M", s.muted.then_some(MUTE), cx, move |this| {
+                                this.act(Action::Mute(c.clone()))
+                            }))
+                            .child(self.button(SharedString::from(format!("s-{}", s.id)), "S", s.solo.then_some(ON), cx, move |this| {
+                                this.act(Action::Solo(d.clone()))
+                            })),
+                    ),
+            );
+        }
+        row.child(Self::panel("master").w(px(96.0)).items_center().child(Self::meter_bar(v.master_level)))
+    }
+}
+
+impl Render for ControllerView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let v = self.desk.view();
+        if self.log && v.message != self.said {
+            if let Some(m) = &v.message {
+                println!("message: {m}");
+            }
+            self.said = v.message.clone();
+        }
+        div()
+            .id("root")
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG))
+            .text_color(rgb(TEXT))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, _| {
+                if this.bar_pressed && ev.pressed_button == Some(MouseButton::Left) {
+                    this.bar_pressed = false;
+                    window.start_window_move();
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.bar_pressed = false))
+            .child(self.title_bar(cx))
+            .child(self.toolbar(&v, cx))
+            .child(
+                div().id("main").flex_1().flex().flex_row().gap_2().p_2().overflow_y_scroll().child(self.patchbay(&v, cx)).child(self.strips(&v, cx)),
+            )
+            .child(div().px_2().py_1().text_xs().text_color(rgb(DIM)).bg(rgb(BAR_BG)).child(self.status.clone()))
+    }
+}

@@ -4,8 +4,9 @@ The collective `AGENTS.md` in `WeirdBrains/agent-rules` is mandatory for this pr
 controller rules.
 
 - The plan lives in two Pages: "SongNotes drum machine: development plan" and "SongNotes collab app: plan". Keep decisions there in step with the code.
-- `controller-core` holds all behaviour and has no UI and no platform code. A GPUI desktop shell (when added) stays thin. GPUI is pinned to the same Zed
-  revision as the drum machine.
+- `controller-core` holds all behaviour and has no UI and no platform code. The GPUI desktop shell (`desktop/`, its own workspace) stays thin. GPUI is pinned to the same Zed
+  revision as the drum machine. CI does not build `desktop/` yet (see `desktop/README.md`): before committing a change that touches it, run
+  `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` in `desktop/`, and `scripts/virtual/run-desk.sh`.
 - Platforms for now: Linux (Wayland first) and Android. Other platforms wait for the shareable milestone; never claim untested platforms work.
 - Rust edition 2024, `rust-version` 1.99, licence BSD-3-Clause, copyright Weird Brains LLC. No app releases until Michael asks.
 - Never open a window on the live desktop. GUI runs happen only in a private virtual display with `env -i`, a private `XDG_RUNTIME_DIR` and no

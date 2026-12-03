@@ -2,6 +2,22 @@
 
 Running notes, newest first.
 
+## 2026-12-03: the patch bay window (S3)
+
+- What changed: `desktop/` holds the GPUI window (binary `controller`), a thin shell over `controller_core::desk`:
+  - Layout: a chromeless window. The toolbar has Record/Stop (with the time), Export, the format and Undo, plus the message. Then the patch bay (sources, inputs, connections with each link's state, delay, network part and alignment, with × to disconnect) and the strips (meter, fader nudges, 0 dB, M, S) with the master meter.
+  - Arguments: `--live NAME=LINKFILE:PORT`, `--register`, `--align`, `--out`.
+  - Environment: `CONTROLLER_AUDIO` (pipewire, none or the default device), `CONTROLLER_FFMPEG`, `CONTROLLER_LOG`, `CONTROLLER_EXIT_AFTER_MS`.
+- Own workspace: GPUI needs system packages the CI runner lacks. This box's token can't push workflow files, so CI can't install them yet. The root workspace (and CI) stays GPUI-free. `desktop/README.md` lists the CI steps to add.
+- Checks: the root's fmt, clippy and test, and the same in `desktop/`. `scripts/virtual/run-desk.sh OUT` runs in a virtual X server (`env -i`, a private runtime dir and PipeWire null sink, openbox). It starts `route_link send` and `click_source --hold 25`, opens the window with both as live strips, and drives it with xdotool. All pass:
+  - The mix sounds on the null sink (peak 32767: the click plus the kick go over full scale, and the mixer doesn't limit).
+  - Muting dm lowers it (about 29100 to 29400).
+  - Record, Stop and Export write take-1 (mix plus two stems).
+  - × disconnects and Undo restores it.
+  - The window's environment shows only the virtual DISPLAY and the private runtime dirs.
+- Not tested: Wayland (only X11 in the virtual run), a real device, two machines.
+- Next: S4.
+
 ## 2026-12-03: meters that miss no peak
 
 - What changed:
