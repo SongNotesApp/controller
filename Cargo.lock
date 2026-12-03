@@ -534,6 +534,7 @@ dependencies = [
  "weirdnet-audio-stream",
  "weirdnet-media",
  "weirdnet-net",
+ "weirdnet-service",
  "weirdnet-songnotes",
 ]
 
@@ -4215,9 +4216,9 @@ dependencies = [
 
 [[package]]
 name = "weirdnet-songnotes"
-version = "0.8.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72955c85e81f96cbbfba967d1e668f867178591d839a4ce8c52b19daa9e21f9f"
+checksum = "513da37de3128fc975ccb9889958c19656993ab3758f65f4769383f1ebd83861"
 dependencies = [
  "getrandom 0.3.4",
  "serde",

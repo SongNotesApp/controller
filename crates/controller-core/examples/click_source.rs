@@ -1,11 +1,14 @@
-//! A test source for the S3 check: clicks on the drum machine's beats, made on this process's own clock and sent over its own
-//! path, so the controller has two sources to line up.
+//! A test source for the S3 and S4 checks: clicks on the beats, made on this process's own clock and sent over its own path, so the
+//! controller has two sources to line up. Sent with `--hold MS`, its path is that much longer than the drum machine's.
 //!
-//! It measures the drum machine's clock, listens to its stream for a kick and places it with the stream's `epoch_ns`, and clicks at that
-//! moment plus whole beats, by its own clock. Sent with `--hold MS`, its path is that much longer than the drum machine's.
+//! * `--follow DMLINK` (S3): it measures the drum machine's clock, listens to its stream for a kick and places it with the stream's
+//!   `epoch_ns`, and clicks at that moment plus whole beats at `--bpm`.
+//! * `--transport TRANSPORTLINK` (S4): a stage app on the session transport. It follows the weirdnet-songnotes host's plan (start and
+//!   tempo changes) and clicks on its beats, as the drum machine does with `route_link send --transport`.
 //!
 //! ```sh
 //! cargo run --release -p controller-core --example click_source -- --follow /tmp/dm-link --register /tmp/dm-allow --link /tmp/click-link --bpm 100 --hold 25
+//! cargo run --release -p controller-core --example click_source -- --transport /tmp/transport-link --register /tmp/dm-allow --link /tmp/click-link --hold 25
 //! ```
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +22,10 @@ use weirdnet_audio_stream::net::{AllowAll, Subscriber};
 use weirdnet_audio_stream::remote::{EPOCH_PARAM, Peers, RemoteExecutor, RemoteOptions};
 use weirdnet_audio_stream::{StreamEvent, StreamId, SubscribeOptions};
 use weirdnet_net::{DiscoveryMode, Handler, Keypair, Multiaddr, Node, NodeConfig, PeerId, WEIRDNET};
+use weirdnet_service::Client;
+use weirdnet_service::net::NetDialer;
+use weirdnet_songnotes::transport::service::sync;
+use weirdnet_songnotes::transport::{Plan, Ready, SYNC_MS, TransportFollower};
 
 struct H;
 impl Handler<String, String> for H {
@@ -72,9 +79,52 @@ fn hits(x: &[f32], rate: u32) -> Vec<(usize, f32)> {
     v
 }
 
+/// Where the beats are.
+enum Beats {
+    /// The first beat on this clock, and the period in seconds.
+    Fixed { first: i128, period: f64 },
+    /// The session transport, synced on this clock.
+    Session(Arc<Mutex<TransportFollower>>),
+}
+
+/// Syncs with the transport host in `link` (peer id and address) every 250 ms on `clock`.
+fn follow_transport(
+    node: &Arc<Node<String, String>>,
+    rt: &tokio::runtime::Runtime,
+    link: &str,
+    clock: ClockFn,
+) -> Result<Arc<Mutex<TransportFollower>>, String> {
+    let line = std::fs::read_to_string(link).map_err(|e| format!("{link}: {e} (start the transport host first)"))?;
+    let (peer, addr) = line.trim().split_once(' ').ok_or("a bad transport link file")?;
+    let dialer = Arc::new(NetDialer::new(node.clone()));
+    dialer.hint(peer.parse().map_err(|e| format!("{e:?}"))?, vec![addr.parse().map_err(|e| format!("{e}"))?]);
+    let client = Client::new(dialer);
+    let f = Arc::new(Mutex::new(TransportFollower::new()));
+    f.lock().unwrap_or_else(|e| e.into_inner()).set_ready(Ready {
+        app: "click_source".into(),
+        instance: "click".into(),
+        output_latency_frames: 0,
+        sample_rate: 48_000,
+    });
+    let (f2, host) = (f.clone(), peer.to_string());
+    rt.spawn(async move {
+        loop {
+            if let Err(e) = sync(&client, &host, &f2, &*clock).await {
+                eprintln!("transport sync: {e}");
+            }
+            tokio::time::sleep(Duration::from_millis(SYNC_MS)).await;
+        }
+    });
+    println!("following the session transport hosted by {peer}");
+    Ok(f)
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let follow = arg(&args, "--follow").ok_or("--follow LINKFILE (the drum machine's)")?;
+    let (follow, transport) = (arg(&args, "--follow"), arg(&args, "--transport"));
+    if follow.is_some() == transport.is_some() {
+        return Err("give --follow DMLINK or --transport TRANSPORTLINK".into());
+    }
     let out_link = arg(&args, "--link").unwrap_or_else(|| "/tmp/click-link".into());
     let bpm: f64 = arg(&args, "--bpm").and_then(|v| v.parse().ok()).unwrap_or(100.0);
     let hold: f64 = arg(&args, "--hold").and_then(|v| v.parse().ok()).unwrap_or(0.0);
@@ -89,76 +139,108 @@ fn main() -> Result<(), String> {
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&allow).map_err(|e| e.to_string())?;
         writeln!(f, "{}", node.peer_id()).map_err(|e| e.to_string())?;
     }
-    let (dm_peer, dm_addr) = link(&follow)?;
     let clock = monotonic();
-    // the drum machine's clock minus this one, from the exchange with the shortest round trip
-    let mut best: Option<ClockSample> = None;
-    for _ in 0..5 {
-        let s = rt.block_on(measure(&node, dm_peer, std::slice::from_ref(&dm_addr), &clock, 16)).map_err(|e| e.to_string())?;
-        if best.is_none_or(|b| s.rtt_ns < b.rtt_ns) {
-            best = Some(s);
-        }
-    }
-    let offset = best.expect("measured").offset_ns;
-    let mut sub = None;
-    for _ in 0..50 {
-        match rt.block_on(Subscriber::connect(&node, dm_peer, std::slice::from_ref(&dm_addr), &StreamId::new("dm/out"), SubscribeOptions::default()))
-        {
-            Ok(s) => {
-                sub = Some(s);
-                break;
-            }
-            Err(e) => {
-                eprintln!("waiting for dm/out: {e}");
-                std::thread::sleep(Duration::from_millis(200));
+    let beats = if let Some(t) = &transport {
+        Beats::Session(follow_transport(&node, &rt, t, clock.clone())?)
+    } else {
+        let follow = follow.clone().expect("checked");
+        let (dm_peer, dm_addr) = link(&follow)?;
+        // the drum machine's clock minus this one, from the exchange with the shortest round trip
+        let mut best: Option<ClockSample> = None;
+        for _ in 0..5 {
+            let s = rt.block_on(measure(&node, dm_peer, std::slice::from_ref(&dm_addr), &clock, 16)).map_err(|e| e.to_string())?;
+            if best.is_none_or(|b| s.rtt_ns < b.rtt_ns) {
+                best = Some(s);
             }
         }
-    }
-    let mut sub = sub.ok_or("dm/out never answered")?;
-    let period = 60.0 / bpm;
-    // The drum machine was playing before its stream started, so its stream's first sample is not a beat: listen for 3 s
-    // and find its loudest hits (its kicks, on the beats). The frame of the first one, on the stream's epoch, is a beat.
-    let mut epoch = sub.info().param(EPOCH_PARAM).and_then(|v| v.parse::<u64>().ok());
-    let (mut left, mut start_pts) = (Vec::new(), None);
-    let listen = std::time::Instant::now();
-    while listen.elapsed() < Duration::from_secs(3) {
-        match rt.block_on(async { tokio::time::timeout(Duration::from_millis(500), sub.next()).await }) {
-            Ok(Some(StreamEvent::Frame(f))) => {
-                let start = *start_pts.get_or_insert(f.pts);
-                let s = f.f32_samples();
-                left.resize((f.pts - start) as usize, 0.0);
-                left.extend(s.chunks(2).map(|c| c[0]));
+        let offset = best.expect("measured").offset_ns;
+        let mut sub = None;
+        for _ in 0..50 {
+            match rt.block_on(Subscriber::connect(
+                &node,
+                dm_peer,
+                std::slice::from_ref(&dm_addr),
+                &StreamId::new("dm/out"),
+                SubscribeOptions::default(),
+            )) {
+                Ok(s) => {
+                    sub = Some(s);
+                    break;
+                }
+                Err(e) => {
+                    eprintln!("waiting for dm/out: {e}");
+                    std::thread::sleep(Duration::from_millis(200));
+                }
             }
-            Ok(Some(StreamEvent::InfoChanged(info))) => epoch = info.param(EPOCH_PARAM).and_then(|v| v.parse().ok()).or(epoch),
-            Ok(Some(_)) => {}
-            Ok(None) | Err(_) => break,
         }
-    }
-    drop(sub);
-    let dm_epoch = epoch.ok_or("dm/out has no epoch_ns")?;
-    let hits = hits(&left, rate);
-    let loudest = hits.iter().fold(0.0f32, |m, h| m.max(h.1));
-    let kick = hits.iter().find(|h| h.1 >= loudest * 0.6).ok_or("no hits heard on dm/out")?;
-    let kick_frame = start_pts.unwrap_or(0) as i128 + kick.0 as i128;
-    let first = dm_epoch as i128 + kick_frame * 1_000_000_000 / i128::from(rate) - i128::from(offset);
-    println!(
-        "following the drum machine's beats: a kick at its stream frame {kick_frame}, {:.3} s on this clock, a beat every {period:.3} s",
-        first as f64 / 1e9
-    );
+        let mut sub = sub.ok_or("dm/out never answered")?;
+        let period = 60.0 / bpm;
+        // The drum machine was playing before its stream started, so its stream's first sample is not a beat: listen for 3 s
+        // and find its loudest hits (its kicks, on the beats). The frame of the first one, on the stream's epoch, is a beat.
+        let mut epoch = sub.info().param(EPOCH_PARAM).and_then(|v| v.parse::<u64>().ok());
+        let (mut left, mut start_pts) = (Vec::new(), None);
+        let listen = std::time::Instant::now();
+        while listen.elapsed() < Duration::from_secs(3) {
+            match rt.block_on(async { tokio::time::timeout(Duration::from_millis(500), sub.next()).await }) {
+                Ok(Some(StreamEvent::Frame(f))) => {
+                    let start = *start_pts.get_or_insert(f.pts);
+                    let s = f.f32_samples();
+                    left.resize((f.pts - start) as usize, 0.0);
+                    left.extend(s.chunks(2).map(|c| c[0]));
+                }
+                Ok(Some(StreamEvent::InfoChanged(info))) => epoch = info.param(EPOCH_PARAM).and_then(|v| v.parse().ok()).or(epoch),
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+        drop(sub);
+        let dm_epoch = epoch.ok_or("dm/out has no epoch_ns")?;
+        let hits = hits(&left, rate);
+        let loudest = hits.iter().fold(0.0f32, |m, h| m.max(h.1));
+        let kick = hits.iter().find(|h| h.1 >= loudest * 0.6).ok_or("no hits heard on dm/out")?;
+        let kick_frame = start_pts.unwrap_or(0) as i128 + kick.0 as i128;
+        let first = dm_epoch as i128 + kick_frame * 1_000_000_000 / i128::from(rate) - i128::from(offset);
+        println!(
+            "following the drum machine's beats: a kick at its stream frame {kick_frame}, {:.3} s on this clock, a beat every {period:.3} s",
+            first as f64 / 1e9
+        );
+        Beats::Fixed { first, period }
+    };
 
     let (mut control, audio) = router(SinkConfig::new(rate, 2));
     let source_clock: ClockFn = clock.clone();
-    let mut last: Option<i64> = None;
+    // the beat the last frame was in: unknown at first (no click), then None before the start
+    let mut last: Option<Option<i64>> = None;
     let mut ring = 0usize;
+    let mut cache: Option<(Plan, i64)> = None;
     control
         .add_source(
             "click/out",
             Box::new(move |out: &mut [f32]| {
                 let now = source_clock() as i128;
+                if let Beats::Session(f) = &beats
+                    && let Ok(g) = f.try_lock()
+                    && let (Some(p), Some(o)) = (g.plan(), g.offset_ns())
+                {
+                    match cache.as_mut() {
+                        Some(c) if c.0.rev == p.rev => c.1 = o,
+                        _ => cache = Some((p.clone(), o)),
+                    }
+                }
                 for (i, f) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                    let t = (now + i as i128 * 1_000_000_000 / i128::from(rate) - first) as f64 / 1e9;
-                    let beat = (t / period).floor() as i64;
-                    if last.is_some_and(|l| l != beat) && t >= 0.0 {
+                    let tl = now + i as i128 * 1_000_000_000 / i128::from(rate);
+                    let beat = match &beats {
+                        Beats::Fixed { first, period } => {
+                            let t = (tl - first) as f64 / 1e9;
+                            (t >= 0.0).then(|| (t / period).floor() as i64)
+                        }
+                        Beats::Session(_) => {
+                            cache.as_ref().and_then(|(p, o)| p.beat_at(u64::try_from(tl + i128::from(*o)).ok()?)).map(|b| b.floor() as i64)
+                        }
+                    };
+                    if let (Some(prev), Some(_)) = (last, beat)
+                        && prev != beat
+                    {
                         ring = 96;
                     }
                     last = Some(beat);

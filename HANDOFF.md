@@ -2,6 +2,25 @@
 
 Running notes, newest first.
 
+## 2026-12-03: two stage apps on the session transport (S4)
+
+- What changed: weirdnet-songnotes 0.10 (root and `desktop/` locks). `click_source --transport TRANSPORTLINK` follows a weirdnet-songnotes transport host. It syncs every 250 ms on the same clock its stream is stamped with, and the render callback reads the plan with `try_lock` (copied only when its revision changes), clicking on each beat of the plan, through tempo changes. `--follow DMLINK` (S3) is unchanged.
+- Proof (one machine, four processes; 20 s takes spanning a tempo change from 100 to 120 bpm at a bar):
+
+  ```sh
+  T=$CARGO_TARGET_DIR/release/examples
+  $T/metronome host --link /tmp/tl --bpm 100 --start-in 3 --tempo-at 13:120 --seconds 40      # weirdnet-songnotes
+  $T/route_link send --link /tmp/dm-link --allow /tmp/dm-allow --transport /tmp/tl --seconds 40  # drummachine
+  $T/click_source --transport /tmp/tl --register /tmp/dm-allow --link /tmp/click-link --hold 25 --seconds 40
+  $T/mix --live dm=/tmp/dm-link:dm/out --live click=/tmp/click-link:click/out --register /tmp/dm-allow --align 80 --seconds 20 --out /tmp/s4-take --check click:dm
+  ```
+
+  - Aligned at 80 ms (two runs): dm minus click median −0.81 ms (10th to 90th percentile −0.94 to −0.50) and −0.71 ms (−1.02 to −0.46). 35 click onsets, 53 dm onsets.
+  - `--align 0`: −26.79 ms (the 25 ms hold plus the path), `mix` exits 4.
+  - Both apps took 120 bpm at the bar the host chose (session time 16.001 s).
+- Checks: fmt, clippy `-D warnings`, `cargo test --workspace`; `desktop/`: fmt, clippy, release build. CI (root only; see `desktop/README.md`).
+- Not tested: two physical machines; the collab app as the transport host (CA).
+
 ## 2026-12-03: the patch bay window (S3)
 
 - What changed: `desktop/` holds the GPUI window (binary `controller`), a thin shell over `controller_core::desk`:
