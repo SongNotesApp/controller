@@ -1,13 +1,14 @@
-//! The GPUI view: a chromeless window with a title bar, a toolbar (record, export, format, undo), the patch bay (sources,
-//! inputs, connections) and the mixer strips. It draws a [`DeskView`] and sends [`Action`]s; the rules are in
+//! The GPUI view: a chromeless window with a title bar, a toolbar (record, export, the format list, undo), the patch bay
+//! (sources, inputs, connections) and the mixer strips (a typed gain, − and +, a fader slider, mute and solo). It draws a [`DeskView`] and sends [`Action`]s; the rules are in
 //! `controller_core::desk`.
 
 use crate::audio::Audio;
+use controller_core::ExportFormat;
 use controller_core::StripKind;
-use controller_core::desk::{Action, Desk, DeskView, PortRow};
+use controller_core::desk::{Action, Desk, DeskView, FADER_STOPS, PortRow, fader_stop_db, fader_stop_of};
 use gpui::{
-    App, Context, CursorStyle, Div, FocusHandle, Focusable, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Render, SharedString, Stateful, Styled, Window, div, prelude::*, px, rgb,
+    App, Context, CursorStyle, Div, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, SharedString, Stateful, Styled, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 use std::time::{Duration, Instant};
 
@@ -49,6 +50,8 @@ pub struct ControllerView {
     focus: FocusHandle,
     bar_pressed: bool,
     said: Option<String>,
+    /// The format list is open.
+    formats_open: bool,
 }
 
 impl Focusable for ControllerView {
@@ -67,7 +70,18 @@ impl ControllerView {
         exit_after: Option<u64>,
         cx: &mut Context<Self>,
     ) -> Self {
-        ControllerView { desk, _audio: audio, status, tiling, log, exit_after, focus: cx.focus_handle(), bar_pressed: false, said: None }
+        ControllerView {
+            desk,
+            _audio: audio,
+            status,
+            tiling,
+            log,
+            exit_after,
+            focus: cx.focus_handle(),
+            bar_pressed: false,
+            said: None,
+            formats_open: false,
+        }
     }
 
     /// Ticks the desk and redraws about thirty times a second.
@@ -199,9 +213,94 @@ impl ControllerView {
             .py_1()
             .child(self.button("rec", rec, v.recording.map(|_| REC), cx, |this| this.act(Action::Record)))
             .child(self.button("export", "Export", if v.has_take { Some(ON) } else { None }, cx, |this| this.act(Action::Export)))
-            .child(self.button("format", v.format.label(), None, cx, |this| this.act(Action::NextFormat)))
+            .child(self.formats(v, cx))
             .child(self.button("undo", "Undo", None, cx, |this| this.act(Action::Undo)))
             .child(div().flex_1().text_sm().text_color(rgb(DIM)).child(v.message.clone().unwrap_or_default()))
+    }
+
+    /// The export format as a list: the button shows the current one and opens the list under it.
+    fn formats(&self, v: &DeskView, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut d =
+            div().flex().flex_col().child(self.button("format", format!("{} ▾", v.format.label()), self.formats_open.then_some(ON), cx, |this| {
+                this.act(Action::CancelTyping);
+                this.formats_open = !this.formats_open;
+            }));
+        if self.formats_open {
+            let mut list =
+                div().flex().flex_col().min_w(px(72.0)).p_1().gap(px(2.0)).rounded_md().bg(rgb(BAR_BG)).border_1().border_color(rgb(BUTTON));
+            for (i, f) in ExportFormat::ALL.into_iter().enumerate() {
+                list = list.child(self.button(("format-item", i), f.label(), (f == v.format).then_some(ON), cx, move |this| {
+                    this.formats_open = false;
+                    this.act(Action::SetFormat(f));
+                }));
+            }
+            d = d.child(deferred(anchored().offset(point(px(0.0), px(26.0))).snap_to_window().child(list)).with_priority(1));
+        }
+        d
+    }
+
+    /// A strip's gain: click to type decibels (Enter applies, Escape or a click elsewhere cancels).
+    fn gain_field(&self, id: &str, db: f32, typing: Option<&str>, cx: &mut Context<Self>) -> impl IntoElement {
+        let strip = id.to_string();
+        let text = match typing {
+            Some(t) => format!("{t}\u{258f} dB"),
+            None => format!("{:+.1} dB", db),
+        };
+        let mut f = div()
+            .id(SharedString::from(format!("gain-{id}")))
+            .px_1()
+            .rounded_md()
+            .text_sm()
+            .text_color(rgb(TEXT))
+            .cursor(CursorStyle::IBeam)
+            .child(text)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.formats_open = false;
+                    this.act(Action::BeginTyping(strip.clone()));
+                    cx.notify();
+                }),
+            );
+        if typing.is_some() {
+            f = f.bg(rgb(0x1d2430)).border_1().border_color(rgb(ON));
+        }
+        f
+    }
+
+    /// A strip's fader as a slider: click or drag along its stops (every 3 dB).
+    fn fader(&self, id: &str, db: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let at = fader_stop_of(db);
+        let mut track = div().flex().flex_row().items_center().w(px(FADER_STOPS as f32 * 3.5)).h(px(16.0));
+        for k in 0..FADER_STOPS {
+            let (a, b) = (id.to_string(), id.to_string());
+            track = track.child(
+                div()
+                    .id(SharedString::from(format!("fader-{id}-{k}")))
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .cursor(CursorStyle::PointingHand)
+                    .child(div().w_full().h(px(if k == at { 14.0 } else { 6.0 })).bg(rgb(if k <= at { ON } else { BUTTON })))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.act(Action::SetGain(a.clone(), fader_stop_db(k)));
+                            cx.notify();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                        if ev.pressed_button == Some(MouseButton::Left) {
+                            this.act(Action::SetGain(b.clone(), fader_stop_db(k)));
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        track
     }
 
     fn port(&self, p: &PortRow, cx: &mut Context<Self>) -> impl IntoElement {
@@ -281,7 +380,8 @@ impl ControllerView {
                     .items_center()
                     .child(div().text_xs().text_color(rgb(DIM)).child(kind))
                     .child(Self::meter_bar(s.level))
-                    .child(div().text_sm().text_color(rgb(TEXT)).child(format!("{:+.1} dB", s.gain_db)))
+                    .child(self.gain_field(&s.id, s.gain_db, v.typing.as_ref().filter(|(t, _)| *t == s.id).map(|(_, x)| x.as_str()), cx))
+                    .child(self.fader(&s.id, s.gain_db, cx))
                     .child(
                         div()
                             .flex()
@@ -339,6 +439,25 @@ impl Render for ControllerView {
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.bar_pressed = false))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.formats_open = false;
+                    this.act(Action::CancelTyping);
+                    cx.notify();
+                }),
+            )
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                let k = &ev.keystroke;
+                // a typed character as itself ("+" is shift and "="), a named key by its name
+                let key = if k.key.chars().count() == 1 { k.key_char.clone().unwrap_or_else(|| k.key.clone()) } else { k.key.clone() };
+                if this.desk.view().typing.is_some() {
+                    this.act(Action::TypingKey(key));
+                } else if key == "escape" {
+                    this.formats_open = false;
+                }
+                cx.notify();
+            }))
             .child(self.title_bar(cx))
             .child(self.toolbar(&v, cx))
             .child(

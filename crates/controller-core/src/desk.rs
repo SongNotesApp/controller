@@ -3,7 +3,7 @@
 //!
 //! The patch bay is two columns: sources (outputs) and inputs. Pick one, then one of the other kind, and they are connected;
 //! picking the same one again lets go. Each connection lists its link's state and delay. Strips have a fader (nudged in
-//! decibels), mute and solo; the master has a level. Record takes the master and every stem; Export writes the last take.
+//! decibels, slid along its stops, or typed), mute and solo; the master has a level. The export format is picked from a list. Record takes the master and every stem; Export writes the last take.
 use crate::export::ExportFormat;
 use crate::mixer::{MASTER_OUT, StripInfo, Take};
 use crate::session::Controller;
@@ -18,6 +18,22 @@ use weirdnet_net::Message;
 pub const FADER_MIN_DB: f32 = -60.0;
 /// The faders' top, decibels.
 pub const FADER_MAX_DB: f32 = 6.0;
+
+/// The fader's slider stops: every 3 dB from the bottom to the top (0 dB is a stop).
+pub const FADER_STOPS: usize = ((FADER_MAX_DB - FADER_MIN_DB) / 3.0) as usize + 1;
+
+/// The fader value at slider stop `k` (0 is the bottom).
+pub fn fader_stop_db(k: usize) -> f32 {
+    (FADER_MIN_DB + 3.0 * k as f32).min(FADER_MAX_DB)
+}
+
+/// The slider stop nearest `db`.
+pub fn fader_stop_of(db: f32) -> usize {
+    (((db.clamp(FADER_MIN_DB, FADER_MAX_DB) - FADER_MIN_DB) / 3.0).round() as usize).min(FADER_STOPS - 1)
+}
+
+/// The longest typed gain ("-59.75").
+const MAX_TYPED: usize = 7;
 
 /// A remote link as the window shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +125,8 @@ pub struct DeskView {
     pub format: ExportFormat,
     /// The last message (an error or what happened).
     pub message: Option<String>,
+    /// The strip whose gain is being typed, and the text so far.
+    pub typing: Option<(String, String)>,
 }
 
 /// What a click asks for.
@@ -132,6 +150,17 @@ pub enum Action {
     Export,
     /// The next export format.
     NextFormat,
+    /// Picks the export format from the list.
+    SetFormat(ExportFormat),
+    /// Opens a strip's gain for typing (holding its value now).
+    BeginTyping(String),
+    /// A key while the gain is being typed: digits, one point and a leading minus or plus type; "backspace", "enter" (apply)
+    /// and "escape" (cancel) do what they say; anything else is ignored.
+    TypingKey(String),
+    /// Leaves the typed gain unchanged.
+    CancelTyping,
+    /// Sets a strip's gain from a whole text, decibels (held to the fader's range, with a message saying so).
+    TypeGain(String, String),
     /// Undoes the last patch bay edit.
     Undo,
 }
@@ -148,6 +177,7 @@ pub struct Desk<Q: Message, R: Message> {
     out: PathBuf,
     exec: Option<Box<dyn Exec>>,
     message: Option<String>,
+    typing: Option<(String, String)>,
     // meters: the peak, held and falling at METER_FALL_DB_PER_S
     held: std::collections::BTreeMap<String, f32>,
     master_held: f32,
@@ -174,6 +204,7 @@ impl<Q: Message, R: Message> Desk<Q, R> {
             out,
             exec,
             message: None,
+            typing: None,
             held: Default::default(),
             master_held: 0.0,
             ticked: None,
@@ -238,6 +269,7 @@ impl<Q: Message, R: Message> Desk<Q, R> {
             has_take: self.take.is_some(),
             format: self.format,
             message: self.message.clone(),
+            typing: self.typing.clone(),
         }
     }
 
@@ -287,6 +319,22 @@ impl<Q: Message, R: Message> Desk<Q, R> {
                 let files = take.export(&dir, self.format, self.exec.as_deref())?;
                 self.message = Some(format!("Wrote {} files to {}", files.len(), dir.display()));
             }
+            Action::SetFormat(f) => {
+                self.format = f;
+                self.message = Some(format!("Exports are {} files", f.label()));
+            }
+            Action::BeginTyping(id) => {
+                let now = self.ctl.mixer.strips().into_iter().find(|s| s.id == id).ok_or("no such strip")?.gain_db;
+                self.typing = Some((id, gain_text(now)));
+                self.message = Some("Type a gain in dB, Enter to apply, Escape to cancel".into());
+            }
+            Action::TypingKey(key) => self.typing_key(&key)?,
+            Action::CancelTyping => {
+                if self.typing.take().is_some() {
+                    self.message = Some("Gain unchanged".into());
+                }
+            }
+            Action::TypeGain(id, text) => self.type_gain(&id, &text)?,
             Action::NextFormat => {
                 self.format = match self.format {
                     ExportFormat::Wav => ExportFormat::Flac,
@@ -301,6 +349,47 @@ impl<Q: Message, R: Message> Desk<Q, R> {
                 self.message = Some(if done { "Undone".into() } else { "Nothing to undo".into() });
             }
         }
+        Ok(())
+    }
+
+    fn typing_key(&mut self, key: &str) -> Result<(), String> {
+        let Some((id, text)) = self.typing.as_mut() else { return Ok(()) };
+        match key {
+            "escape" => {
+                self.typing = None;
+                self.message = Some("Gain unchanged".into());
+            }
+            "enter" => {
+                let (id, text) = (id.clone(), text.clone());
+                self.type_gain(&id, &text)?;
+                self.typing = None;
+            }
+            "backspace" => {
+                text.pop();
+            }
+            "." if !text.contains('.') && text.len() < MAX_TYPED => text.push('.'),
+            "-" | "+" if text.is_empty() => text.push_str(key),
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() && text.len() < MAX_TYPED => text.push_str(k),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Sets strip `id`'s gain from `text` in decibels. Text that is not a number is refused (an error, the field stays open).
+    fn type_gain(&mut self, id: &str, text: &str) -> Result<(), String> {
+        let t = text.trim().trim_end_matches("dB").trim();
+        let db: f32 = t
+            .parse()
+            .ok()
+            .filter(|v: &f32| v.is_finite())
+            .ok_or_else(|| format!("'{}' is not a gain; type decibels from {FADER_MIN_DB} to {FADER_MAX_DB}, such as -6", text.trim()))?;
+        let held = db.clamp(FADER_MIN_DB, FADER_MAX_DB);
+        self.ctl.mixer.set_gain(id, held)?;
+        self.message = Some(if held != db {
+            format!("{id} limited to {} dB (allowed {FADER_MIN_DB} to {FADER_MAX_DB})", gain_text(held))
+        } else {
+            format!("{id} {} dB", gain_text(held))
+        });
         Ok(())
     }
 
@@ -324,6 +413,13 @@ impl<Q: Message, R: Message> Desk<Q, R> {
         self.message = Some(format!("Connected {} → {}", label(&from), label(&to)));
         Ok(())
     }
+}
+
+/// A gain as the typed field shows it: "-6", "3.5" (to a hundredth, no trailing zeros).
+pub fn gain_text(db: f32) -> String {
+    let s = format!("{:.2}", (db * 100.0).round() / 100.0);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.to_string() }
 }
 
 /// `out/take-N`, the first N from `start` whose folder does not exist yet.

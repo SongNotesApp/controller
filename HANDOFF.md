@@ -2,6 +2,19 @@
 
 Running notes, newest first.
 
+## 2026-12-03: (B) every shown value editable
+
+- What changed:
+  - The strip gain is a typed field. The desk holds the text (`Action::BeginTyping` / `TypingKey` / `CancelTyping`, and `TypeGain` for a whole text). The window sends keys while it is open, and a click elsewhere cancels.
+  - A fader slider (`fader_stop_db`, every 3 dB) sits beside − and +, which stay.
+  - The export format is a dropdown (`Action::SetFormat`; `NextFormat` stays for other callers).
+  - Read-only by design: meters, link state and delay, the record time and connection counts. They are measurements, not settings.
+- Checked:
+  - `tests/desk.rs::a_gain_is_typed_slid_or_held_to_range_and_the_format_is_picked`.
+  - `scripts/virtual/run-desk.sh` gained checks: typing -12, 20 (held to 6) and 0; the fader slider lowering the mix; the format list picking FLAC, then WAV. All 17 checks pass in the private virtual display, with the mute coordinates moved for the new rows.
+  - The window's environment is now read right after launch (a read taken later came back empty).
+- Still not in CI: `desktop/`. A ready workflow patch is in the session report.
+
 ## 2026-12-03: a limiter on the master
 
 - What changed: the master bus has the router's peak limiter with a 0 dBFS ceiling (`MASTER_CEILING_DB`), so a loud sum is held at full scale instead of clipping in the device, the take and the export. It reacts at once and recovers in about 50 ms (weirdnet-audio-engine's limiter). A signal that stays under full scale is untouched.

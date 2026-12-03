@@ -146,3 +146,44 @@ fn the_desk_connects_mixes_records_and_exports() {
     }
     let _ = std::fs::remove_dir_all(&out);
 }
+
+#[test]
+fn a_gain_is_typed_slid_or_held_to_range_and_the_format_is_picked() {
+    use controller_core::desk::{FADER_MIN_DB, FADER_STOPS, fader_stop_db, fader_stop_of, gain_text};
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    let _g = rt.enter();
+    let cfg = NodeConfig { listen: vec!["/ip4/127.0.0.1/tcp/0".parse().unwrap()], discovery: DiscoveryMode::Disabled, ..Default::default() };
+    let node = Arc::new(Node::start(&WEIRDNET, Keypair::generate_ed25519(), cfg, Arc::new(H)).unwrap());
+    let (control, _audio) = router(SinkConfig::new(48_000, 2));
+    let mut ctl = Controller::start(node, control, Arc::new(AllowAll), monotonic(), rt.handle().clone(), Some(80.0)).unwrap();
+    ctl.add_live("dm").unwrap();
+    let mut desk = Desk::new(ctl, std::env::temp_dir().join("controller-typing-unused"), None);
+    let gain = |d: &Desk<String, String>| d.view().strips.iter().find(|s| s.id == "dm").unwrap().gain_db;
+
+    desk.act(Action::BeginTyping("dm".into()));
+    assert_eq!(desk.view().typing, Some(("dm".to_string(), "0".to_string())));
+    for k in ["backspace", "-", "1", "2", ".", "5", "x", "-", "enter"] {
+        desk.act(Action::TypingKey(k.into()));
+    }
+    assert_eq!(gain(&desk), -12.5);
+    assert_eq!(desk.view().typing, None);
+    assert_eq!(desk.view().message.as_deref(), Some("dm -12.5 dB"));
+    desk.act(Action::TypeGain("dm".into(), "20 dB".into()));
+    assert_eq!(gain(&desk), FADER_MAX_DB);
+    assert_eq!(desk.view().message.as_deref(), Some("dm limited to 6 dB (allowed -60 to 6)"));
+    desk.act(Action::TypeGain("dm".into(), "loud".into()));
+    assert_eq!(gain(&desk), FADER_MAX_DB, "not a number: unchanged");
+    assert!(desk.view().message.unwrap().contains("is not a gain"));
+    desk.act(Action::BeginTyping("dm".into()));
+    desk.act(Action::TypingKey("escape".into()));
+    assert_eq!((desk.view().typing, desk.view().message.as_deref()), (None, Some("Gain unchanged")));
+    // the slider's stops: every 3 dB, the ends and 0 dB among them
+    assert_eq!((FADER_STOPS, fader_stop_db(0), fader_stop_db(20), fader_stop_db(FADER_STOPS - 1)), (23, FADER_MIN_DB, 0.0, FADER_MAX_DB));
+    assert_eq!((fader_stop_of(-12.5), fader_stop_of(100.0)), (16, 22));
+    desk.act(Action::SetGain("dm".into(), fader_stop_db(18)));
+    assert_eq!(gain(&desk), -6.0);
+    assert_eq!((gain_text(-6.0), gain_text(3.25), gain_text(-0.001)), ("-6".into(), "3.25".into(), "0".into()));
+    desk.act(Action::SetFormat(ExportFormat::Opus));
+    assert_eq!(desk.view().format, ExportFormat::Opus);
+    assert_eq!(desk.view().message.as_deref(), Some("Exports are Opus files"));
+}
