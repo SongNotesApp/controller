@@ -14,3 +14,5 @@ workspace = true
 
 [dependencies]
 weirdnet-audio-route.workspace = true
+weirdnet-songnotes.workspace = true
+thiserror.workspace = true

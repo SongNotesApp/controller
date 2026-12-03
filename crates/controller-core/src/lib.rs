@@ -2,6 +2,7 @@
 //! weirdnet-audio-route with undo and redo.
 #![forbid(unsafe_code)]
 
+pub mod collab;
 pub mod patchbay;
 
 pub use patchbay::Patchbay;
