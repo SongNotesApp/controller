@@ -10,6 +10,8 @@
 //! default device); `CONTROLLER_FFMPEG` is the ffmpeg for FLAC, MP3 and Opus; `CONTROLLER_LOG` prints each message the window
 //! shows; `CONTROLLER_EXIT_AFTER_MS` quits after that long (for scripts).
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod audio;
 mod x11_chromeless;

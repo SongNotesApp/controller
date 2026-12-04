@@ -8,6 +8,7 @@ require_message = true
 tag_message = "{tag}: {title}"
 next = [
   "scripts/dist-linux-container.sh (Ubuntu 24.04 container; NFPM_DIR holds nfpm), scripts/package-smoke.sh, scripts/sign-dist.sh",
+  "Release workflow (.github/workflows/release.yml, on the tag): gh run download its artifacts into dist/ (Windows x86_64 and macOS aarch64 builds)",
   "scripts/weirdnet-release/run github {version}, then sign SHA256SUMS (docs/packaging.md) and run scripts/weirdnet-release/run assets {version}",
   "scripts/post-release.sh {version}: fills the Arch recipe and packaging/nix/release.json from SHA256SUMS; commit, then scripts/weirdnet-release/run taur {version} --dry-run, then without --dry-run",
 ]
@@ -53,6 +54,8 @@ files = [
   "dist/songnotes-controller_{debver}-1_amd64.deb", "dist/songnotes-controller-standalone_{debver}-1_amd64.deb",
   "dist/songnotes-controller-{debver}-1.x86_64.rpm", "dist/songnotes-controller-standalone-{debver}-1.x86_64.rpm",
   "dist/songnotes-controller-{pkgver}-1-x86_64.pkg.tar.zst", "dist/songnotes-controller-standalone-{pkgver}-1-x86_64.pkg.tar.zst",
+  "dist/controller-{version}-aarch64-apple-darwin.zip", "dist/controller-{version}-aarch64-apple-darwin.dmg", "dist/controller-{version}-aarch64-apple-darwin.tar.gz",
+  "dist/controller-{version}-x86_64-pc-windows-msvc.zip", "dist/controller-{version}-x86_64-pc-windows-msvc.exe",
   "dist/*.sig",
 ]
 sums = "SHA256SUMS"
@@ -75,15 +78,22 @@ opt_out = "desktop only: controller is a GPUI window and has no phone version"
 
 [[platforms]]
 os = "macos"
-opt_out = "no macOS build is set up for this release (Linux and Android only)"
+arch = ["aarch64"]
+formats = ["zip", "dmg", "app", "tar.gz"]
+channels = ["github"]
+assets = ["controller-{version}-aarch64-apple-darwin.zip", "controller-{version}-aarch64-apple-darwin.dmg", "controller-{version}-aarch64-apple-darwin.tar.gz"]
 
 [[platforms]]
 os = "windows"
-opt_out = "no Windows build is set up for this release (Linux and Android only)"
+arch = ["x86_64"]
+arch_note = "aarch64 Windows is not built: no arm64 Windows build is set up for this release, and no WiX installer is made (zip and standalone exe)"
+formats = ["zip", "exe"]
+channels = ["github"]
+assets = ["controller-{version}-x86_64-pc-windows-msvc.zip", "controller-{version}-x86_64-pc-windows-msvc.exe"]
 
 [[platforms]]
 os = "ios"
-opt_out = "no iOS build is set up for this release (Linux and Android only)"
+opt_out = "no iOS build is set up for this release (the apps ship on Linux, Windows, macOS and Android)"
 
 [[platforms]]
 os = "freebsd"
