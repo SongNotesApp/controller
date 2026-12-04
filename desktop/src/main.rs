@@ -137,7 +137,7 @@ fn run() -> Result<(), String> {
         let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: None,
+            titlebar: window_titlebar(),
             window_decorations: Some(WindowDecorations::Client),
             window_min_size: Some(size(px(760.0), px(480.0))),
             app_id: Some("org.songnotes.controller".into()),
@@ -155,4 +155,21 @@ fn run() -> Result<(), String> {
         println!("window opened");
     });
     Ok(())
+}
+
+/// No system title bar: the app draws its own. On macOS the window keeps its native buttons, so they are moved off screen and the
+/// app's buttons (top left, the traditional order) take their place.
+fn window_titlebar() -> Option<gpui::TitlebarOptions> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(gpui::TitlebarOptions {
+            title: None,
+            appears_transparent: true,
+            traffic_light_position: Some(gpui::point(gpui::px(-100.0), gpui::px(-100.0))),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
 }
