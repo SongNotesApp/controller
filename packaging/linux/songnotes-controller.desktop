@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SongNotes Controller
+Comment=Route, mix and arrange audio across your SongNotes stage apps
+Exec=songnotes-controller
+Icon=songnotes-controller
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+StartupWMClass=org.songnotes.controller

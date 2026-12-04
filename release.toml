@@ -1,11 +1,16 @@
-# SongNotes controller release config for weirdnet-release (scripts/weirdnet-release/run).
-# Nothing is released: the suite is pre-shareable (M1), and no app release is planned yet.
+# SongNotes controller release config for weirdnet-release (scripts/weirdnet-release/run). docs/packaging.md has the flow.
 #
-# CARGO_TARGET_DIR is not set here (no host paths): export it to a scratch directory outside the checkout first.
+# CARGO_TARGET_DIR is not set here (no host paths in a public repo): export it to a scratch directory outside the
+# checkout before running the release.
 helpers = "0.5.1"
 project = "controller"
 require_message = true
 tag_message = "{tag}: {title}"
+next = [
+  "scripts/dist-linux-container.sh (Ubuntu 24.04 container; NFPM_DIR holds nfpm), scripts/package-smoke.sh, scripts/sign-dist.sh",
+  "scripts/weirdnet-release/run github {version}, then sign SHA256SUMS (docs/packaging.md) and run scripts/weirdnet-release/run assets {version}",
+  "scripts/post-release.sh {version}: fills the Arch recipe and packaging/nix/release.json from SHA256SUMS; commit, then scripts/weirdnet-release/run taur {version} --dry-run, then without --dry-run",
+]
 
 [[files]]
 kind = "cargo-workspace"
@@ -13,8 +18,12 @@ path = "Cargo.toml"
 primary = true
 
 [[files]]
+kind = "cargo-package"
+path = "desktop/Cargo.toml"
+
+[[files]]
 kind = "cargo-lock"
-paths = ["Cargo.lock"]
+paths = ["Cargo.lock", "desktop/Cargo.lock"]
 
 [changelog]
 path = "CHANGELOG.md"
@@ -30,30 +39,57 @@ commands = [
 [crates]
 publish = []                    # app crates are publish = false
 
+[taur]
+org = "WeirdBrains"
+
+[[taur.packages]]
+name = "songnotes-controller-bin"
+dir = "packaging/arch/songnotes-controller-bin"
+source_contains = "v{version}"
+
+[github]
+files = [
+  "dist/controller-{version}-x86_64-unknown-linux-gnu.tar.gz", "dist/controller-{version}-x86_64-unknown-linux-gnu.zip",
+  "dist/songnotes-controller_{debver}-1_amd64.deb", "dist/songnotes-controller-standalone_{debver}-1_amd64.deb",
+  "dist/songnotes-controller-{debver}-1.x86_64.rpm", "dist/songnotes-controller-standalone-{debver}-1.x86_64.rpm",
+  "dist/songnotes-controller-{pkgver}-1-x86_64.pkg.tar.zst", "dist/songnotes-controller-standalone-{pkgver}-1-x86_64.pkg.tar.zst",
+  "dist/*.sig",
+]
+sums = "SHA256SUMS"
+
+# BSDs: the desktop shell is GPUI, which does not build on FreeBSD or OpenBSD (and the phone app is Flutter, which has no BSD embedder).
+
 [[platforms]]
 os = "linux"
-opt_out = "no build is packaged yet: the suite is pre-shareable and no app release is planned"
+arch = ["x86_64"]
+arch_note = "aarch64 Linux is not built: the release builds run on an x86_64 machine and no arm64 runner is set up"
+formats = ["tar.gz", "zip", "deb", "rpm", "pkg.tar.zst", "nix"]
+channels = ["github", "taur", "nix"]
+assets = ["controller-{version}-x86_64-unknown-linux-gnu.tar.gz", "controller-{version}-x86_64-unknown-linux-gnu.zip",
+          "songnotes-controller_*_amd64.deb", "songnotes-controller-standalone_*_amd64.deb", "songnotes-controller-*.x86_64.rpm", "songnotes-controller-standalone-*.x86_64.rpm",
+          "songnotes-controller-*-x86_64.pkg.tar.zst", "songnotes-controller-standalone-*-x86_64.pkg.tar.zst", "SHA256SUMS"]
 
 [[platforms]]
 os = "android"
-opt_out = "no build is packaged yet: the suite is pre-shareable and no app release is planned"
+opt_out = "desktop only: controller is a GPUI window and has no phone version"
 
 [[platforms]]
 os = "macos"
-opt_out = "not until the project reaches a shareable state (m3talsmith, 2 Dec 2026)"
+opt_out = "no macOS build is set up for this release (Linux and Android only)"
 
 [[platforms]]
 os = "windows"
-opt_out = "not until the project reaches a shareable state (m3talsmith, 2 Dec 2026)"
+opt_out = "no Windows build is set up for this release (Linux and Android only)"
 
 [[platforms]]
 os = "ios"
-opt_out = "not until the project reaches a shareable state (m3talsmith, 2 Dec 2026)"
+opt_out = "no iOS build is set up for this release (Linux and Android only)"
 
 [[platforms]]
 os = "freebsd"
-opt_out = "not until the project reaches a shareable state (m3talsmith, 2 Dec 2026)"
+opt_out = "not built: the GPUI desktop shell does not build on the BSDs"
 
 [[platforms]]
 os = "openbsd"
-opt_out = "not until the project reaches a shareable state (m3talsmith, 2 Dec 2026)"
+opt_out = "not built: the GPUI desktop shell does not build on the BSDs"
+
