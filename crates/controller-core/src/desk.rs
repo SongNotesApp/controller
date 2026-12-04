@@ -10,9 +10,9 @@ use crate::session::Controller;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use weirdnet_audio_route::{ConnectionId, Direction, PortId};
-use weirdnet_audio_stream::remote::{LinkReport, LinkState};
 use weirdnet_media::ffmpeg::Exec;
 use weirdnet_net::Message;
+use weirdnet_streaming::remote::{LinkReport, LinkState};
 
 /// The faders' range, decibels.
 pub const FADER_MIN_DB: f32 = -60.0;

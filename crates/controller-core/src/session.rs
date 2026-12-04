@@ -2,36 +2,16 @@
 //! connections) and to the remote executor (connections with another node), and the mixer's strips are the graph's inputs here.
 use crate::Patchbay;
 use crate::mixer::{MASTER_OUT, Mixer};
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use weirdnet_audio_engine::router::RouterControl;
-use weirdnet_audio_route::{ConnectionId, Executor, NodeId, PortId, PortInfo};
-use weirdnet_audio_stream::clock::ClockFn;
-use weirdnet_audio_stream::net::StreamAuth;
-use weirdnet_audio_stream::remote::{LinkReport, Peers, RemoteExecutor, RemoteOptions};
+use weirdnet_audio_route::{ConnectionId, Executor, PortId, PortInfo};
 use weirdnet_net::{Message, Multiaddr, Node, PeerId};
+use weirdnet_streaming::clock::ClockFn;
+use weirdnet_streaming::net::StreamAuth;
+use weirdnet_streaming::remote::{LinkReport, RemoteExecutor, RemoteOptions};
 
-/// Where the session's other nodes are, as the controller learned them.
-#[derive(Default)]
-pub struct PeerTable(Mutex<BTreeMap<NodeId, (PeerId, Vec<Multiaddr>)>>);
-
-impl PeerTable {
-    /// Learns or updates where `node` is.
-    pub fn set(&self, node: NodeId, peer: PeerId, addrs: Vec<Multiaddr>) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(node, (peer, addrs));
-    }
-
-    /// Forgets `node`.
-    pub fn remove(&self, node: &NodeId) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(node);
-    }
-}
-
-impl Peers for PeerTable {
-    fn locate(&self, node: &NodeId) -> Option<(PeerId, Vec<Multiaddr>)> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).get(node).cloned()
-    }
-}
+/// Where the session's other nodes are, as the controller learned them: the shared table of weirdnet-streaming.
+pub use weirdnet_streaming::remote::PeerTable;
 
 /// The controller.
 pub struct Controller<Q: Message, R: Message> {

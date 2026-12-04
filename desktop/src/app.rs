@@ -348,7 +348,7 @@ impl ControllerView {
         for c in &v.connections {
             let id = c.id.clone();
             let (text, color) = match &c.link {
-                Some(l) => (l.text(), if matches!(l.state, weirdnet_audio_stream::remote::LinkState::Live) { LIVE } else { WAIT }),
+                Some(l) => (l.text(), if matches!(l.state, weirdnet_streaming::remote::LinkState::Live) { LIVE } else { WAIT }),
                 None => ("local".to_string(), DIM),
             };
             conns =

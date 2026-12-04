@@ -5,9 +5,9 @@ use std::sync::Arc;
 use weirdnet_audio_engine::SinkConfig;
 use weirdnet_audio_engine::router::{RouterAudio, router};
 use weirdnet_audio_route::{Direction, PortFormat, PortId, PortInfo};
-use weirdnet_audio_stream::clock::monotonic;
-use weirdnet_audio_stream::net::AllowAll;
 use weirdnet_net::{DiscoveryMode, Handler, Keypair, Node, NodeConfig, PeerId, WEIRDNET};
+use weirdnet_streaming::clock::monotonic;
+use weirdnet_streaming::net::AllowAll;
 
 struct H;
 impl Handler<String, String> for H {

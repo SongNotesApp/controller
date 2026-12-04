@@ -17,15 +17,15 @@ use std::time::{Duration, Instant};
 use weirdnet_audio_engine::SinkConfig;
 use weirdnet_audio_engine::router::{RouterAudio, router};
 use weirdnet_audio_route::{ConnectOptions, Direction, Executor, Graph, NodeId, PortFormat, PortId, PortInfo};
-use weirdnet_audio_stream::clock::{ClockFn, ClockSample, measure, monotonic};
-use weirdnet_audio_stream::net::{AllowAll, Subscriber};
-use weirdnet_audio_stream::remote::{EPOCH_PARAM, Peers, RemoteExecutor, RemoteOptions};
-use weirdnet_audio_stream::{StreamEvent, StreamId, SubscribeOptions};
 use weirdnet_net::{DiscoveryMode, Handler, Keypair, Multiaddr, Node, NodeConfig, PeerId, WEIRDNET};
 use weirdnet_service::Client;
 use weirdnet_service::net::NetDialer;
 use weirdnet_songnotes::transport::service::sync;
 use weirdnet_songnotes::transport::{Plan, Ready, SYNC_MS, TransportFollower};
+use weirdnet_streaming::clock::{ClockFn, ClockSample, measure, monotonic};
+use weirdnet_streaming::net::{AllowAll, Subscriber};
+use weirdnet_streaming::remote::{EPOCH_PARAM, Peers, RemoteExecutor, RemoteOptions};
+use weirdnet_streaming::{StreamEvent, StreamId, SubscribeOptions};
 
 struct H;
 impl Handler<String, String> for H {

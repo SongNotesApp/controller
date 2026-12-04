@@ -1295,10 +1295,10 @@ dependencies = [
  "tokio",
  "weirdnet-audio-engine",
  "weirdnet-audio-route",
- "weirdnet-audio-stream",
  "weirdnet-media",
  "weirdnet-net",
  "weirdnet-songnotes",
+ "weirdnet-streaming",
 ]
 
 [[package]]
@@ -1312,9 +1312,9 @@ dependencies = [
  "tokio",
  "weirdnet-audio-engine",
  "weirdnet-audio-route",
- "weirdnet-audio-stream",
  "weirdnet-media",
  "weirdnet-net",
+ "weirdnet-streaming",
  "x11rb",
 ]
 
@@ -6482,6 +6482,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtrb"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "342e1478a6e1c839e7405033eabfdc954d4d5dabd39f34e83420a43a95acfb04"
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8266,23 +8272,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "weirdnet-audio-stream"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80368183545564a5a6e3d8fb2560fb29123f441290c86258bf4261d926442989"
-dependencies = [
- "futures",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "weirdnet-audio-engine",
- "weirdnet-audio-route",
- "weirdnet-dsp 0.3.0",
- "weirdnet-net",
-]
-
-[[package]]
 name = "weirdnet-collab"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8417,6 +8406,24 @@ dependencies = [
  "weirdnet-contacts",
  "weirdnet-net",
  "weirdnet-service",
+]
+
+[[package]]
+name = "weirdnet-streaming"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6be13c019d34b502805815bf28aae9cc96fba8f9aa0faf498d20d8fa95a6c1d"
+dependencies = [
+ "futures",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "weirdnet-audio-engine",
+ "weirdnet-audio-route",
+ "weirdnet-dsp 0.3.0",
+ "weirdnet-net",
 ]
 
 [[package]]

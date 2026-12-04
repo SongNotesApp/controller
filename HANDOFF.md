@@ -2,6 +2,11 @@
 
 Running notes, newest first.
 
+## 2026-12-04: weirdnet-streaming
+
+- `controller-core` and the window depend on weirdnet-streaming 0.1.0 instead of weirdnet-audio-stream 0.3. `PeerTable` is now the crate's `remote::PeerTable` (the same API; the monitor had a copy too), re-exported from `controller_core`. Also in this push: the earlier uncommitted chromeless work (Motif hints, frameless openbox config) is committed as 5b16e44 after fixing a missing trait import that stopped it compiling.
+- Checked: fmt, clippy `-D warnings` (workspace and desktop), workspace tests, desktop build; virtual display `run-desk.sh` (drum machine `route_link`, `click_source`, the window): all 16 checks pass.
+
 ## 2026-12-04: per-app launcher icon
 
 - `branding/icon.svg` is this app'''s icon (ink rounded square, logo F'''s smooth ring, three vertical faders in yellow and jade). `logo-white.svg` / `logo-black.svg` are the shared note-in-the-ring mark, drawn with the same ring. The title bar embeds `icon.svg`. No Android app or Linux packages here yet; `icon-foreground.svg` and `scripts/branding/apply-icon.sh` are ready for when there are.

@@ -28,7 +28,7 @@ todo = "deny"
 controller-core = { path = "../crates/controller-core" }
 weirdnet-audio-engine = { version = "0.5", features = ["route", "cpal", "pipewire"] }
 weirdnet-audio-route = "0.1"
-weirdnet-audio-stream = { version = "0.3", features = ["route"] }
+weirdnet-streaming = { version = "0.1", features = ["route"] }
 weirdnet-net = "0.8.2"
 weirdnet-media = "0.2.0"
 # the shared SongNotes theme tokens (a copy from the drum machine repo, see vendor/songnotes-theme/README.md)

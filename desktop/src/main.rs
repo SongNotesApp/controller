@@ -21,9 +21,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use weirdnet_audio_route::{Direction, PortFormat, PortId, PortInfo};
-use weirdnet_audio_stream::clock::monotonic;
-use weirdnet_audio_stream::net::AllowAll;
 use weirdnet_net::{DiscoveryMode, Handler, Keypair, Multiaddr, Node, NodeConfig, PeerId, WEIRDNET};
+use weirdnet_streaming::clock::monotonic;
+use weirdnet_streaming::net::AllowAll;
 
 const USAGE: &str = "usage: controller [--live NAME=LINKFILE:PORT]... [--register ALLOW] [--align MS] [--out DIR]";
 
