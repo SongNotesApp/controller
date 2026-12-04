@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "controller-core"
-version = "0.0.1"
+version = "1.0.0"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
