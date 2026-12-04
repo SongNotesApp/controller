@@ -12,6 +12,7 @@
 
 mod app;
 mod audio;
+mod x11_chromeless;
 
 use controller_core::Controller;
 use controller_core::desk::Desk;

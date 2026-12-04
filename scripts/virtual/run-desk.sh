@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the controller window in a virtual X server only, never on the live desktop: env -i, a private XDG_RUNTIME_DIR, no inherited
-# DISPLAY or WAYLAND_DISPLAY, a private PipeWire with a null sink (nothing audible), openbox as the window manager. Two live sources
+# DISPLAY or WAYLAND_DISPLAY, a private PipeWire with a null sink (nothing audible), openbox as the window manager (scripts/virtual/openbox-rc.xml, no window frames). Two live sources
 # run beside it: the drum machine's `route_link send` and `click_source` (25 ms held), and the window connects, mixes, records and
 # exports them.
 # Usage: scripts/virtual/run-desk.sh OUT_DIR   (CARGO_TARGET_DIR must hold `cargo build --manifest-path desktop/Cargo.toml`, the controller's

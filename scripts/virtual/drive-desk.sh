@@ -16,7 +16,7 @@ t=$out/run; mkdir -p "$t"; : >"$t/allow"
 for _ in $(seq 50); do [ -s "$t/dm-link" ] && break; sleep 0.2; done
 "$ex/click_source" --follow "$t/dm-link" --register "$t/allow" --link "$t/click-link" --hold 25 --seconds 300 >"$out/click.log" 2>&1 & cl=$!
 for _ in $(seq 100); do [ -s "$t/click-link" ] && break; sleep 0.2; done
-openbox >"$out/wm.log" 2>&1 & wm=$!
+openbox --config-file "$(dirname "$0")/openbox-rc.xml" >"$out/wm.log" 2>&1 & wm=$!
 sleep 1
 CONTROLLER_AUDIO=pipewire CONTROLLER_LOG=1 CONTROLLER_EXIT_AFTER_MS=120000 "$bin" --live dm="$t/dm-link:dm/out" --live click="$t/click-link:click/out" \
   --register "$t/allow" --align 80 --out "$out/takes" >>"$log" 2>&1 &
