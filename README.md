@@ -2,6 +2,10 @@
 
 The routing patch bay, mixer and recorder for [SongNotes](https://songnotes.weirdbrains.com) sessions, by [Weird Brains](https://weirdbrains.com): connect stage apps, mix them on strips with meters, record the master and every stem, and export. A GPUI desktop app for Linux, Windows and macOS.
 
+![SongNotes controller](docs/screenshots/03-recording.png)
+
+More screenshots (taken in a virtual display with demo data) are in [docs/screenshots](docs/screenshots).
+
 Homepage: <https://songnotes.weirdbrains.com>
 
 ## Install
