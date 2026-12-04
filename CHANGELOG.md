@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+- The SongNotes theme. The window takes its colours from the shared tokens (`vendor/songnotes-theme`, an identical copy of the drum machine's `songnotes-theme` crate with its contrast tests, written by the drum machine's `scripts/theme/sync.sh`): near-black ink, cobalt for what is on, hot magenta for recording, electric yellow for picked ports and warnings, jade meters and live links, ink text on the bright fills. Nothing moved and nothing behaves differently. The title bar draws the logo slot, `branding/icon.svg` (a working loop-ring-and-note logo until Michael picks one).
+
 - Every shown value is editable (B). A strip's gain takes typing (click, type decibels, Enter). A value out of range is held to -60 to 6 dB with a message, and Escape or a click elsewhere cancels. − and + stay, and a fader slider (23 stops, every 3 dB, click or drag) is new. The export format is a dropdown list. Core: `Action::{SetFormat, BeginTyping, TypingKey, CancelTyping, TypeGain}`, `DeskView::typing`, `FADER_STOPS`, `fader_stop_db`, `fader_stop_of`, `gain_text`. The virtual-display harness checks them, and reads the window's environment at start (a later read can come back empty).
 
 - A limiter on the master at 0 dBFS: loud mixes no longer clip.

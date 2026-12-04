@@ -1308,6 +1308,7 @@ dependencies = [
  "controller-core",
  "gpui",
  "gpui_platform",
+ "songnotes-theme",
  "tokio",
  "weirdnet-audio-engine",
  "weirdnet-audio-route",
@@ -7075,6 +7076,10 @@ dependencies = [
  "rand 0.8.8",
  "sha1",
 ]
+
+[[package]]
+name = "songnotes-theme"
+version = "0.1.0"
 
 [[package]]
 name = "spin"

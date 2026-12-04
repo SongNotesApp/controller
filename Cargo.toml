@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/controller-core"]
+members = ["crates/controller-core", "vendor/songnotes-theme"]
 # The GPUI window is its own workspace (desktop/): see desktop/README.md.
 exclude = ["desktop"]
 
