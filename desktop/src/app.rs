@@ -3,6 +3,7 @@
 //! `controller_core::desk`.
 
 use crate::audio::Audio;
+use crate::caret::{caret_text, chord, index_at};
 use controller_core::ExportFormat;
 use controller_core::StripKind;
 use controller_core::desk::{Action, Desk, DeskView, FADER_STOPS, PortRow, fader_stop_db, fader_stop_of};
@@ -11,6 +12,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, ParentElement, Render, SharedString, Stateful, Styled, Window, anchored, deferred, div, img, point, prelude::*, px,
     rgb,
 };
+use songnotes_theme::edit::Caret;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -66,6 +68,8 @@ pub struct ControllerView {
     said: Option<String>,
     /// The format list is open.
     formats_open: bool,
+    /// Where the open gain field's text was last laid out (for a click that places the caret).
+    field_bounds: gpui::Bounds<gpui::Pixels>,
 }
 
 impl Focusable for ControllerView {
@@ -95,6 +99,7 @@ impl ControllerView {
             bar_pressed: false,
             said: None,
             formats_open: false,
+            field_bounds: Default::default(),
         }
     }
 
@@ -297,12 +302,18 @@ impl ControllerView {
     }
 
     /// A strip's gain: click to type decibels (Enter applies, Escape or a click elsewhere cancels).
-    fn gain_field(&self, id: &str, db: f32, typing: Option<&str>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn gain_field(&self, id: &str, db: f32, typing: Option<&str>, caret: Caret, cx: &mut Context<Self>) -> impl IntoElement {
         let strip = id.to_string();
-        let text = match typing {
-            Some(t) => format!("{t}\u{258f} dB"),
-            None => format!("{:+.1} dB", db),
+        let text: gpui::AnyElement = match typing {
+            Some(t) => div()
+                .flex()
+                .flex_row()
+                .child(caret_text(t, caret, cx, |this: &mut Self, b| this.field_bounds = b))
+                .child(div().child(" dB"))
+                .into_any_element(),
+            None => div().child(format!("{:+.1} dB", db)).into_any_element(),
         };
+        let open = typing.map(str::to_string);
         let mut f = div()
             .id(SharedString::from(format!("gain-{id}")))
             .px_1()
@@ -313,10 +324,13 @@ impl ControllerView {
             .child(text)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.formats_open = false;
-                    this.act(Action::BeginTyping(strip.clone()));
+                    match &open {
+                        Some(t) => this.act(Action::TypingCaret(index_at(t, ev.position.x, this.field_bounds, window), ev.modifiers.shift)),
+                        None => this.act(Action::BeginTyping(strip.clone())),
+                    }
                     cx.notify();
                 }),
             );
@@ -437,7 +451,7 @@ impl ControllerView {
                     .items_center()
                     .child(div().text_xs().text_color(rgb(DIM)).child(kind))
                     .child(Self::meter_bar(s.level))
-                    .child(self.gain_field(&s.id, s.gain_db, v.typing.as_ref().filter(|(t, _)| *t == s.id).map(|(_, x)| x.as_str()), cx))
+                    .child(self.gain_field(&s.id, s.gain_db, v.typing.as_ref().filter(|(t, _)| *t == s.id).map(|(_, x)| x.as_str()), v.caret, cx))
                     .child(self.fader(&s.id, s.gain_db, cx))
                     .child(
                         div()
@@ -506,10 +520,28 @@ impl Render for ControllerView {
             )
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let k = &ev.keystroke;
-                // a typed character as itself ("+" is shift and "="), a named key by its name
-                let key = if k.key.chars().count() == 1 { k.key_char.clone().unwrap_or_else(|| k.key.clone()) } else { k.key.clone() };
-                if this.desk.view().typing.is_some() {
-                    this.act(Action::TypingKey(key));
+                let m = &k.modifiers;
+                let ctrl = m.control || m.platform;
+                // a typed character as itself ("+" is shift and "="), a named key by its name; Ctrl or Cmd with it, a chord
+                let key = chord(&k.key, k.key_char.as_deref(), ctrl, m.shift, m.alt);
+                let view = this.desk.view();
+                if let Some((_, text)) = view.typing.as_ref() {
+                    match (ctrl, k.key.as_str()) {
+                        (true, "c" | "x") => {
+                            if let Some(sel) = view.caret.selection(text) {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(sel));
+                                if k.key == "x" {
+                                    this.act(Action::TypingKey("delete".into()));
+                                }
+                            }
+                        }
+                        (true, "v") => {
+                            if let Some(pasted) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                                this.act(Action::TypingPaste(pasted));
+                            }
+                        }
+                        _ => this.act(Action::TypingKey(key)),
+                    }
                 } else if key == "escape" {
                     this.formats_open = false;
                 }

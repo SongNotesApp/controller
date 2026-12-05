@@ -177,6 +177,25 @@ fn a_gain_is_typed_slid_or_held_to_range_and_the_format_is_picked() {
     desk.act(Action::BeginTyping("dm".into()));
     desk.act(Action::TypingKey("escape".into()));
     assert_eq!((desk.view().typing, desk.view().message.as_deref()), (None, Some("Gain unchanged")));
+    // a caret: the arrows move it, text goes in at it, Delete and Backspace take what is beside it, a click places it
+    desk.act(Action::SetGain("dm".into(), -12.5));
+    desk.act(Action::BeginTyping("dm".into()));
+    assert_eq!(desk.view().typing.as_ref().map(|t| t.1.as_str()), Some("-12.5"));
+    for k in ["left", "left", "left", "5"] {
+        desk.act(Action::TypingKey(k.into()));
+    }
+    assert_eq!(desk.view().typing.as_ref().map(|t| t.1.as_str()), Some("-152.5"), "typed in the middle");
+    for k in ["delete", "home", "delete"] {
+        desk.act(Action::TypingKey(k.into()));
+    }
+    assert_eq!(desk.view().typing.as_ref().map(|t| t.1.as_str()), Some("15.5"), "Delete at the start takes the sign");
+    desk.act(Action::TypingCaret(1, false));
+    desk.act(Action::TypingKey("shift+end".into()));
+    assert_eq!((desk.view().caret.at, desk.view().caret.anchor), (4, 1), "Shift+End selects to the end");
+    desk.act(Action::TypingPaste("3x".into()));
+    assert_eq!(desk.view().typing.as_ref().map(|t| t.1.as_str()), Some("13"), "paste replaces the selection with what fits");
+    desk.act(Action::TypingKey("enter".into()));
+    assert_eq!(desk.view().message.as_deref(), Some("dm limited to 6 dB (allowed -60 to 6)"));
     // the slider's stops: every 3 dB, the ends and 0 dB among them
     assert_eq!((FADER_STOPS, fader_stop_db(0), fader_stop_db(20), fader_stop_db(FADER_STOPS - 1)), (23, FADER_MIN_DB, 0.0, FADER_MAX_DB));
     assert_eq!((fader_stop_of(-12.5), fader_stop_of(100.0)), (16, 22));

@@ -22,6 +22,7 @@ weirdnet-streaming.workspace = true
 weirdnet-net.workspace = true
 weirdnet-media.workspace = true
 tokio.workspace = true
+songnotes-theme = { path = "../../vendor/songnotes-theme" }
 
 [dev-dependencies]
 weirdnet-service = "0.1"

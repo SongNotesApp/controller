@@ -1291,6 +1291,7 @@ dependencies = [
 name = "controller-core"
 version = "1.1.0"
 dependencies = [
+ "songnotes-theme",
  "thiserror 2.0.21",
  "tokio",
  "weirdnet-audio-engine",

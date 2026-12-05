@@ -7,6 +7,7 @@
 use crate::export::ExportFormat;
 use crate::mixer::{MASTER_OUT, StripInfo, Take};
 use crate::session::Controller;
+use songnotes_theme::edit::{self, Caret, Outcome, Rules};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use weirdnet_audio_route::{ConnectionId, Direction, PortId};
@@ -33,7 +34,8 @@ pub fn fader_stop_of(db: f32) -> usize {
 }
 
 /// The longest typed gain ("-59.75").
-const MAX_TYPED: usize = 7;
+/// What the gain field takes: a signed number.
+const GAIN_RULES: Rules = Rules::number(7, true);
 
 /// A remote link as the window shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +129,8 @@ pub struct DeskView {
     pub message: Option<String>,
     /// The strip whose gain is being typed, and the text so far.
     pub typing: Option<(String, String)>,
+    /// The caret in the typed text and the other end of the selection (see `songnotes_theme::edit`).
+    pub caret: Caret,
 }
 
 /// What a click asks for.
@@ -154,9 +158,14 @@ pub enum Action {
     SetFormat(ExportFormat),
     /// Opens a strip's gain for typing (holding its value now).
     BeginTyping(String),
-    /// A key while the gain is being typed: digits, one point and a leading minus or plus type; "backspace", "enter" (apply)
-    /// and "escape" (cancel) do what they say; anything else is ignored.
+    /// A key while the gain is being typed, as a chord (`"shift+left"`, `"ctrl+a"`): digits, one point and a leading minus or plus
+    /// type at the caret; the arrows, "home", "end", "backspace" and "delete" move and remove as in any field; "enter" applies and
+    /// "escape" cancels; anything else is ignored.
     TypingKey(String),
+    /// Puts the caret at a character of the typed gain (a click); true keeps the selection's other end (a Shift-click).
+    TypingCaret(usize, bool),
+    /// Types pasted text into the gain at the caret.
+    TypingPaste(String),
     /// Leaves the typed gain unchanged.
     CancelTyping,
     /// Sets a strip's gain from a whole text, decibels (held to the fader's range, with a message saying so).
@@ -178,6 +187,7 @@ pub struct Desk<Q: Message, R: Message> {
     exec: Option<Box<dyn Exec>>,
     message: Option<String>,
     typing: Option<(String, String)>,
+    caret: Caret,
     // meters: the peak, held and falling at METER_FALL_DB_PER_S
     held: std::collections::BTreeMap<String, f32>,
     master_held: f32,
@@ -205,6 +215,7 @@ impl<Q: Message, R: Message> Desk<Q, R> {
             exec,
             message: None,
             typing: None,
+            caret: Caret::default(),
             held: Default::default(),
             master_held: 0.0,
             ticked: None,
@@ -270,6 +281,7 @@ impl<Q: Message, R: Message> Desk<Q, R> {
             format: self.format,
             message: self.message.clone(),
             typing: self.typing.clone(),
+            caret: self.caret,
         }
     }
 
@@ -325,10 +337,22 @@ impl<Q: Message, R: Message> Desk<Q, R> {
             }
             Action::BeginTyping(id) => {
                 let now = self.ctl.mixer.strips().into_iter().find(|s| s.id == id).ok_or("no such strip")?.gain_db;
-                self.typing = Some((id, gain_text(now)));
+                let text = gain_text(now);
+                self.caret = Caret::end_of(&text);
+                self.typing = Some((id, text));
                 self.message = Some("Type a gain in dB, Enter to apply, Escape to cancel".into());
             }
             Action::TypingKey(key) => self.typing_key(&key)?,
+            Action::TypingCaret(at, extend) => {
+                if let Some((_, text)) = &self.typing {
+                    self.caret.set(text, at, extend);
+                }
+            }
+            Action::TypingPaste(pasted) => {
+                if let Some((_, text)) = self.typing.as_mut() {
+                    self.caret.paste(text, &pasted, &GAIN_RULES);
+                }
+            }
             Action::CancelTyping => {
                 if self.typing.take().is_some() {
                     self.message = Some("Gain unchanged".into());
@@ -354,23 +378,17 @@ impl<Q: Message, R: Message> Desk<Q, R> {
 
     fn typing_key(&mut self, key: &str) -> Result<(), String> {
         let Some((id, text)) = self.typing.as_mut() else { return Ok(()) };
-        match key {
-            "escape" => {
+        match edit::key(text, &mut self.caret, key, &GAIN_RULES) {
+            Outcome::Escape => {
                 self.typing = None;
                 self.message = Some("Gain unchanged".into());
             }
-            "enter" => {
+            Outcome::Enter => {
                 let (id, text) = (id.clone(), text.clone());
                 self.type_gain(&id, &text)?;
                 self.typing = None;
             }
-            "backspace" => {
-                text.pop();
-            }
-            "." if !text.contains('.') && text.len() < MAX_TYPED => text.push('.'),
-            "-" | "+" if text.is_empty() => text.push_str(key),
-            k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() && text.len() < MAX_TYPED => text.push_str(k),
-            _ => {}
+            Outcome::Edited | Outcome::Ignored => {}
         }
         Ok(())
     }
