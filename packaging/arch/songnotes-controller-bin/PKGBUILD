@@ -3,8 +3,8 @@
 # (controller-<ver>-<arch>-unknown-linux-gnu.tar.gz from scripts/dist-linux.sh). No Rust needed.
 # scripts/post-release.sh fills pkgver, _ver and the checksum after the release is published.
 pkgname=songnotes-controller-bin
-pkgver=1.2.0
-_ver=1.2.0
+pkgver=1.3.0
+_ver=1.3.0
 pkgrel=1
 pkgdesc="Route, mix and arrange audio across your SongNotes stage apps, desktop app, prebuilt"
 arch=('x86_64')
@@ -19,7 +19,7 @@ conflicts=('songnotes-controller' 'songnotes-controller-standalone')
 options=('!strip' '!debug')
 source_x86_64=("$_repo/releases/download/v$_ver/controller-$_ver-x86_64-unknown-linux-gnu.tar.gz")
 # From the release's SHA256SUMS.
-sha256sums_x86_64=('cd965dc8c1d50c60f800c56bb207cf190ee09454dc1f71c1ccefa96acbf72641')
+sha256sums_x86_64=('ce16ad7e0d441043ff17e309cdfa6a401fce4657f266c676fd8eb895ce763cc1')
 
 package() {
   local bundle="$srcdir/controller-$_ver-$CARCH-unknown-linux-gnu"
