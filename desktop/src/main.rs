@@ -14,6 +14,7 @@
 
 mod app;
 mod audio;
+mod version;
 mod x11_chromeless;
 
 use controller_core::Controller;
@@ -67,7 +68,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 std::process::exit(0);
             }
             "--version" => {
-                println!("controller {}", env!("CARGO_PKG_VERSION"));
+                println!("controller {}", version::LONG);
                 std::process::exit(0);
             }
             _ => return Err(format!("unknown argument {x}\n{USAGE}")),
