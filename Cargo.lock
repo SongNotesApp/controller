@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "controller-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "songnotes-theme",
  "thiserror 2.0.21",

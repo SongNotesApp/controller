@@ -18,7 +18,7 @@ Download from the [latest release](https://github.com/SongNotesApp/controller/re
 - **Nix:** `nix run github:SongNotesApp/controller`
 - **Any Linux, no root:** unpack `controller-VERSION-x86_64-unknown-linux-gnu.tar.gz` and run `./install.sh` (installs under `~/.local`; `./install.sh --uninstall` removes it).
 - **Windows (x86_64):** unzip `controller-VERSION-x86_64-pc-windows-msvc.zip` and run `songnotes-controller.exe`, or download the standalone `.exe`. The exe is not code-signed, so SmartScreen asks the first time (More info, Run anyway).
-- **macOS (Apple Silicon):** open `controller-VERSION-aarch64-apple-darwin.dmg` and drag the app to Applications (the zip and tar.gz hold the same app). The app is not notarized, so the first time use right-click, Open.
+- **macOS (Apple Silicon):** open `controller-VERSION-aarch64-apple-darwin.dmg` and drag the app to Applications (the zip and tar.gz hold the same app). The app is signed with a Developer ID and notarized by Apple, so it opens normally.
 
 Each Linux package comes in two forms: `songnotes-controller` (with the desktop entry and icons) and `songnotes-controller-standalone` (the binary only). The binary is `songnotes-controller`.
 
