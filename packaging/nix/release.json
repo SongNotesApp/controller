@@ -1,7 +1,7 @@
 {
-  "version": "1.0.1",
+  "version": "1.1.0",
   "x86_64-linux": {
-    "url": "https://github.com/SongNotesApp/controller/releases/download/v1.0.1/controller-1.0.1-x86_64-unknown-linux-gnu.tar.gz",
-    "sha256": "c040c35fb0cebfc2385b1abbfd72df53e7043b19ef8c5964fe7e2604fa21176e"
+    "url": "https://github.com/SongNotesApp/controller/releases/download/v1.1.0/controller-1.1.0-x86_64-unknown-linux-gnu.tar.gz",
+    "sha256": "f2f9e18e02de6139a7de7b89a8432134aa2fb2c648af5dade7c5f4762dbf5cdc"
   }
 }
